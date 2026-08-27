@@ -12,15 +12,19 @@ import (
 
 	"mytube/internal/browse"
 	"mytube/internal/installlayout"
+	"mytube/internal/models"
+	"mytube/internal/runtimeconfig"
 )
 
 const wantTopLevelHelp = `Usage: mytube <command> [options]
 
 Commands:
-  browse [path]  Open the MyTube Browser for a library
-  help           Show this help
+  browse [path]       Open the MyTube Browser for a library
+  configure [options] Configure local inference runtime paths
+  model install [id]  Download, verify, and configure a managed GGUF
+  help                Show this help
 
-Use "mytube browse --help" for browse options.
+Use "mytube <command> --help" for command options.
 `
 
 const wantBrowseHelp = `Usage: mytube browse [path]
@@ -70,6 +74,121 @@ func TestRunBrowseHelpDoesNotRequireInstalledManifest(t *testing.T) {
 	}
 	if got := stderr.String(); got != "" {
 		t.Fatalf("stderr = %q, want empty", got)
+	}
+}
+
+func TestRunModelInstallHelpDoesNotRequireRuntimeOrNetwork(t *testing.T) {
+	stdout := &bytes.Buffer{}
+	stderr := &bytes.Buffer{}
+	code := run(context.Background(), []string{"model", "install", "--help"}, stdout, stderr, dependencies{})
+	if code != 0 {
+		t.Fatalf("run() = %d, want 0", code)
+	}
+	if got := stdout.String(); !strings.Contains(got, "mytube model install") || !strings.Contains(got, "SHA-256") {
+		t.Fatalf("stdout = %q, want model install help", got)
+	}
+	if got := stderr.String(); got != "" {
+		t.Fatalf("stderr = %q, want empty", got)
+	}
+}
+
+func TestRunConfigurePersistsExplicitPortablePaths(t *testing.T) {
+	root := t.TempDir()
+	configPath := filepath.Join(root, "config", "mytube", "config.json")
+	modelsDir := filepath.Join(root, "data", "mytube", "models")
+	llamaServer := filepath.Join(root, "bin", "llama-server")
+	llamaModel := filepath.Join(root, "custom", "model.gguf")
+	for _, path := range []string{llamaServer, llamaModel} {
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte("fixture"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	stdout := &bytes.Buffer{}
+	stderr := &bytes.Buffer{}
+	code := run(context.Background(), []string{
+		"configure",
+		"--llama-server", llamaServer,
+		"--llama-model", llamaModel,
+		"--translator-model", "custom-local",
+	}, stdout, stderr, dependencies{
+		WorkingDirectory: func() (string, error) { return root, nil },
+		RuntimePaths: func() (runtimeconfig.Paths, error) {
+			return runtimeconfig.Paths{ConfigFile: configPath, ModelsDir: modelsDir}, nil
+		},
+		LookPath: func(string) (string, error) { return "", os.ErrNotExist },
+	})
+	if code != 0 {
+		t.Fatalf("run() = %d, stderr = %q", code, stderr.String())
+	}
+	config, err := runtimeconfig.Load(configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if config.LlamaServer != llamaServer || config.LlamaModel != llamaModel || config.TranslatorModel != "custom-local" {
+		t.Fatalf("saved config = %#v", config)
+	}
+	if got := stdout.String(); !strings.Contains(got, configPath) || !strings.Contains(got, "custom-local") {
+		t.Fatalf("stdout = %q", got)
+	}
+}
+
+func TestRunModelInstallConfiguresVerifiedManagedModel(t *testing.T) {
+	root := t.TempDir()
+	configPath := filepath.Join(root, "config", "config.json")
+	modelsDir := filepath.Join(root, "models")
+	llamaServer := filepath.Join(root, "bin", "llama-server")
+	if err := os.MkdirAll(filepath.Dir(llamaServer), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(llamaServer, []byte("fixture"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	installCalls := 0
+	stdout := &bytes.Buffer{}
+	stderr := &bytes.Buffer{}
+	code := run(context.Background(), []string{"model", "install"}, stdout, stderr, dependencies{
+		RuntimePaths: func() (runtimeconfig.Paths, error) {
+			return runtimeconfig.Paths{ConfigFile: configPath, ModelsDir: modelsDir}, nil
+		},
+		LookPath: func(name string) (string, error) {
+			if name != "llama-server" {
+				t.Fatalf("LookPath(%q)", name)
+			}
+			return llamaServer, nil
+		},
+		InstallModel: func(_ context.Context, spec models.Spec, destination string, _ io.Writer) (string, error) {
+			installCalls++
+			if spec.ID != models.DefaultModelID || destination != modelsDir {
+				t.Fatalf("InstallModel(%q, %q)", spec.ID, destination)
+			}
+			if err := os.MkdirAll(destination, 0o755); err != nil {
+				return "", err
+			}
+			path := filepath.Join(destination, spec.Filename)
+			if err := os.WriteFile(path, []byte("verified fixture"), 0o644); err != nil {
+				return "", err
+			}
+			return path, nil
+		},
+	})
+	if code != 0 {
+		t.Fatalf("run() = %d, stderr = %q", code, stderr.String())
+	}
+	if installCalls != 1 {
+		t.Fatalf("InstallModel calls = %d, want 1", installCalls)
+	}
+	config, err := runtimeconfig.Load(configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec, _ := models.Lookup(models.DefaultModelID)
+	if config.LlamaServer != llamaServer ||
+		config.LlamaModel != filepath.Join(modelsDir, spec.Filename) ||
+		config.TranslatorModel != spec.TranslatorModel {
+		t.Fatalf("saved config = %#v", config)
 	}
 }
 

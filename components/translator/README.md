@@ -25,28 +25,38 @@ ctest --test-dir build --output-on-failure
 
 ## Prepare Local Runtimes
 
-Install or build `ffmpeg`, `whisper.cpp`, and a local translator runtime.
-Python is not required by the active translator build or test suite.
+Install `ffmpeg`, `whisper.cpp`, and llama.cpp. The repository root's
+`make bootstrap` diagnoses all three and can install the supported Homebrew
+formulae when explicitly authorized. Python is not required by the active
+translator build or test suite.
 
 For whisper.cpp on Apple Silicon:
 
 ```sh
-cmake -S ~/Workspace/whisper.cpp -B ~/Workspace/whisper.cpp/build -DGGML_METAL=ON -DCMAKE_BUILD_TYPE=Release
-cmake --build ~/Workspace/whisper.cpp/build --target whisper-cli -j 10
-cd ~/Workspace/whisper.cpp
+cmake -S /path/to/whisper.cpp -B /path/to/whisper.cpp/build -DGGML_METAL=ON -DCMAKE_BUILD_TYPE=Release
+cmake --build /path/to/whisper.cpp/build --target whisper-cli -j 10
+cd /path/to/whisper.cpp
 bash models/download-ggml-model.sh large-v3-turbo
 ```
 
 The default translator is the 19.8 GB `UD-Q5_K_M` quantization of
-Qwen3.8-27B. Download it before the first run using the command in the
-[root setup guide](../../README.md#generate-subtitles). The expected local
-path is `~/Workspace/llama.cpp/models/Qwen3.8-27B-UD-Q5_K_M.gguf`.
-
-For llama.cpp server, start an OpenAI-compatible local endpoint. Example:
+Qwen3.8-27B. For the installed MyTube CLI, install and persist it without a
+separate source checkout or hand-written `curl` command:
 
 ```sh
-~/Workspace/llama.cpp/build-metal/bin/llama-server \
-  -m ~/Workspace/llama.cpp/models/Qwen3.8-27B-UD-Q5_K_M.gguf \
+mytube model install
+mytube configure --show
+```
+
+This stores the GGUF under
+`${XDG_DATA_HOME:-$HOME/.local/share}/mytube/models`, verifies its pinned size
+and SHA-256, and writes the selected model and discovered `llama-server` path to
+`${XDG_CONFIG_HOME:-$HOME/.config}/mytube/config.json`. To start the same
+OpenAI-compatible endpoint manually:
+
+```sh
+llama-server \
+  -m "${XDG_DATA_HOME:-$HOME/.local/share}/mytube/models/Qwen3.8-27B-UD-Q5_K_M.gguf" \
   --host 127.0.0.1 \
   --port 18080 \
   --alias qwen3.8-27b-local \
@@ -60,6 +70,9 @@ The CLI also sends `chat_template_kwargs.enable_thinking=false` for llama.cpp re
 ## Run
 
 The easiest path is the wrapper script. It accepts either one video file or a directory. For a single file, it starts llama.cpp server when needed, waits for `/health`, runs the subtitle pipeline, and stops the server it started unless `--keep-server` is passed.
+Executable defaults are resolved from `PATH`; the default GGUF location is the
+XDG MyTube models directory above. Installed `mytube browse` runs additionally
+receive the persistent settings written by `mytube configure`.
 
 ```sh
 ./scripts/run.sh /path/to/video.mp4
@@ -384,10 +397,10 @@ Use the lower-level CLI directly when you want full control:
 ```sh
 ./build/video-translator \
   --workspace-root "$HOME/translate-output" \
-  --ffmpeg /opt/homebrew/bin/ffmpeg \
-  --whisper-cli "$HOME/Workspace/whisper.cpp/build/bin/whisper-cli" \
-  --whisper-model "$HOME/Workspace/whisper.cpp/models/ggml-large-v3-turbo.bin" \
-  --curl /usr/bin/curl \
+  --ffmpeg "$(command -v ffmpeg)" \
+  --whisper-cli "$(command -v whisper-cli)" \
+  --whisper-model /path/to/ggml-large-v3-turbo.bin \
+  --curl "$(command -v curl)" \
   --translator llamacpp \
   --translator-model qwen3.8-27b-local \
   --translator-base-url http://127.0.0.1:18080/v1 \

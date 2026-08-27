@@ -8,6 +8,7 @@ for test_file in \
     repository_hygiene_policy_test.sh \
     makefile_contract_test.sh \
     bootstrap_test.sh \
+    runtime_defaults_test.sh \
     artifacts_test.sh \
     browser_runtime_test.sh \
     install_test.sh \

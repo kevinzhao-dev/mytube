@@ -160,7 +160,7 @@ make_fake_toolchain() {
         'previous=""' \
         'for argument in "$@"; do if [[ "$previous" == -o ]]; then : >"$argument"; fi; previous="$argument"; done'
 
-    for tool in mpv ffmpeg ffprobe whisper-cli; do
+    for tool in mpv ffmpeg ffprobe whisper-cli llama-server; do
         write_executable "${bin}/${tool}" \
             '#!/usr/bin/env bash' \
             'exit 0'
@@ -179,6 +179,7 @@ make_fake_toolchain() {
         'for formula in "$@"; do' \
         '  case "$formula" in' \
         '    whisper-cpp) printf "#!/usr/bin/env bash\nexit 0\n" >"$bin/whisper-cli"; chmod +x "$bin/whisper-cli" ;;' \
+        '    llama.cpp) printf "#!/usr/bin/env bash\nexit 0\n" >"$bin/llama-server"; chmod +x "$bin/llama-server" ;;' \
         '    ffmpeg) printf "#!/usr/bin/env bash\nexit 0\n" >"$bin/ffmpeg"; cp "$bin/ffmpeg" "$bin/ffprobe"; chmod +x "$bin/ffmpeg" "$bin/ffprobe" ;;' \
         '  esac' \
         'done'

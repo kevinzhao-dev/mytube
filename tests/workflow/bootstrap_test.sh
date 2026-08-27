@@ -56,6 +56,21 @@ if grep -F '|npm|ci' "${tool_log}" >/dev/null; then fail 'npm ran before depende
 if grep -F '|cmake|-S' "${tool_log}" >/dev/null; then fail 'CMake ran before dependency validation'; fi
 if grep -F '|brew|' "${tool_log}" >/dev/null; then fail 'brew ran without opt-in'; fi
 
+new_case missing-llama-server
+rm "${fake_bin}/llama-server"
+if run_bootstrap; then fail 'missing llama-server should fail without opt-in'; fi
+assert_contains "${output}" 'llama-server'
+assert_contains "${output}" 'Homebrew formulae: llama.cpp'
+assert_contains "${output}" 'Run: brew install llama.cpp'
+
+new_case opt-in-llama-server
+rm "${fake_bin}/llama-server"
+INSTALL_SYSTEM_DEPS_VALUE=1
+run_bootstrap
+unset INSTALL_SYSTEM_DEPS_VALUE
+assert_equals 1 "$(grep -c '|brew|install llama.cpp$' "${tool_log}")" 'one llama.cpp Homebrew call'
+assert_executable "${fake_bin}/llama-server"
+
 new_case invalid-node-version
 FAKE_NODE_VERSION_VALUE=v20.18.9
 if run_bootstrap; then fail 'unsupported Node version should fail'; fi

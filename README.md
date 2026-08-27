@@ -16,7 +16,8 @@ Production support currently targets macOS on Apple Silicon with:
 - npm compatible with `apps/web/package-lock.json`.
 - CMake and CTest 3.20 or newer.
 - A C++17 compiler and SQLite3 development files.
-- `mpv`, `ffmpeg`, `ffprobe`, and whisper.cpp's `whisper-cli`.
+- `mpv`, `ffmpeg`, `ffprobe`, whisper.cpp's `whisper-cli`, and llama.cpp's
+  `llama-server`.
 
 ## Quick start
 
@@ -36,7 +37,11 @@ make clean
 INSTALL_SYSTEM_DEPS=1 make bootstrap
 ```
 
-The supported formulae include `whisper-cpp`, so `whisper-cli` does not require a manual whisper.cpp clone. Bootstrap never installs Homebrew, uses `sudo`, downloads models, or installs a model server. After dependencies pass, it runs `npm ci` for the Browser and configures the Translator under `.build/translator`.
+The supported formulae include `whisper-cpp` and `llama.cpp`, so neither
+runtime requires a source checkout under a developer-specific `~/Workspace`
+path. Bootstrap never installs Homebrew, uses `sudo`, or downloads models.
+After dependencies pass, it runs `npm ci` for the Browser and configures the
+Translator under `.build/translator`.
 
 To install and browse a library, use:
 
@@ -45,10 +50,62 @@ make bootstrap
 make test
 make install
 command -v mytube
+mytube model install
 mytube browse ~/Downloads
 ```
 
 The default executable is `$HOME/.local/bin/mytube`; ensure `$HOME/.local/bin` is on `PATH` before running it. Node.js remains a production prerequisite because the installed CLI runs the packaged Browser backend with Node.
+`mytube model install` downloads the 19,771,509,664-byte Qwen3.8 27B Q5 GGUF,
+so allow roughly 18.5 GiB of free space and download time before translation.
+Browsing and playback do not require that model download.
+
+## Local inference setup
+
+MyTube treats executable runtimes as system dependencies and large models as
+user data. It does not clone third-party repositories into the MyTube checkout
+or assume that the author and user have the same home-directory layout.
+
+The supported setup is:
+
+```sh
+INSTALL_SYSTEM_DEPS=1 make bootstrap  # installs llama.cpp when missing on macOS
+make install
+mytube model install                  # resumable, size- and SHA-256-verified
+mytube configure --show
+```
+
+The managed GGUF and persistent configuration live outside both the Git
+checkout and installation prefix:
+
+```text
+${XDG_DATA_HOME:-$HOME/.local/share}/mytube/models/
+└── Qwen3.8-27B-UD-Q5_K_M.gguf
+
+${XDG_CONFIG_HOME:-$HOME/.config}/mytube/
+└── config.json
+```
+
+The model URL is pinned to its upstream revision and the completed file must
+match SHA-256
+`2de73110cb254cbf09b54b717578dadff12ef1194e7271527e68202f39ba4bfd`
+before MyTube activates it. An interrupted transfer remains as a `.partial`
+file and resumes on the next `mytube model install`; a checksum mismatch is
+removed rather than activated.
+
+To use an existing llama.cpp build or GGUF instead, configure absolute paths:
+
+```sh
+mytube configure \
+  --llama-server /path/to/llama-server \
+  --llama-model /path/to/model.gguf \
+  --translator-model my-local-model
+```
+
+`mytube configure` also discovers missing `llama-server`, `whisper-cli`,
+`ffmpeg`, and `curl` paths from `PATH`. Explicit process environment variables
+remain the highest-precedence override, so existing automation continues to
+work. Use the same command to configure a separately downloaded whisper.cpp
+model with `--whisper-model /path/to/ggml-model.bin`.
 
 ## Using MyTube
 
@@ -130,15 +187,17 @@ silently truncating active jobs—if the relevant snapshot exceeds 10,000 jobs o
 a cursor/page is invalid. Every page is also checked against the executable's
 complete whole-job/task schema before it can replace cached busy-path state.
 
-The Browser has no translation settings page. Configure the runner before
-starting `mytube browse` with the same environment variables used by the CLI:
+The Browser has no translation settings page. Use `mytube configure` for
+persistent local settings; `mytube browse` reads that file before it launches
+the Browser backend. The same environment variables remain available as
+per-process overrides and take precedence over the saved values:
 
 | Variable | Purpose |
 | --- | --- |
 | `VIDEO_TRANSLATOR_WORKSPACE_ROOT` | Queue database, checkpoints, and logs; defaults to `$HOME/translate-output` |
 | `FFMPEG`, `CURL` | Media and HTTP executable paths |
 | `WHISPER_CLI`, `WHISPER_MODEL` | whisper.cpp executable and model paths |
-| `LLAMA_SERVER`, `LLAMA_MODEL` | llama.cpp server executable and model paths |
+| `LLAMA_SERVER`, `LLAMA_MODEL` | llama.cpp server executable and GGUF paths; configured automatically by `mytube model install` |
 | `LLAMA_HOST`, `LLAMA_PORT` | Local host and preferred port; managed Web work falls through ports 18080–18089 |
 | `TRANSLATOR_MODEL` | Model name sent to the translation endpoint |
 | `LLAMA_CONTEXT`, `LLAMA_N_GPU_LAYERS` | llama.cpp context and GPU-layer settings |
@@ -149,7 +208,8 @@ starting `mytube browse` with the same environment variables used by the CLI:
 | `VIDEO_TRANSLATOR_QUEUE_RELEASE_TIMEOUT_SECONDS`, `VIDEO_TRANSLATOR_QUEUE_RELEASE_TERM_GRACE_SECONDS` | Lease-release command and TERM-grace bounds |
 
 Installed Browser launches resolve `VIDEO_TRANSLATOR_BIN` and the packaged
-runner automatically. The Browser supplies its outer runner grace to the shell;
+runner automatically. Saved inference settings are user-owned and are not
+embedded in `mytube.runtime.json`. The Browser supplies its outer runner grace to the shell;
 the shell rejects inner cleanup overrides whose slower worker or live-readiness
 cleanup sequence plus a one-second margin would reach that outer deadline.
 Readiness probes and escalation watchdogs have owned process groups, so Browser
@@ -243,6 +303,8 @@ $PREFIX/
 Player path, Translator binary, and Translator runner. The Browser runtime and
 static production assets are installed together; installation uses the already
 packaged runtime and does not download Node packages. Paths may contain spaces.
+The runtime manifest deliberately excludes machine-specific model and tool
+paths; those belong to the XDG user configuration described above.
 
 For a custom prefix, run:
 

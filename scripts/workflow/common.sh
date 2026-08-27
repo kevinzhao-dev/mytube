@@ -270,6 +270,7 @@ collect_missing_dependencies() {
     [[ -n "$(command_path ffmpeg)" ]] || add_missing ffmpeg ffmpeg
     [[ -n "$(command_path ffprobe)" ]] || add_missing ffprobe ffmpeg
     [[ -n "$(command_path whisper-cli)" ]] || add_missing whisper-cli whisper-cpp
+    [[ -n "$(command_path llama-server)" ]] || add_missing llama-server llama.cpp
 }
 
 require_repo_root

@@ -6,6 +6,12 @@ REPO_ROOT="$(CDPATH= cd -- "${SCRIPT_DIR}/.." && pwd)"
 . "${SCRIPT_DIR}/lib-terminal-ui.sh"
 . "${SCRIPT_DIR}/lib-endpoint-broker.sh"
 
+resolve_runtime_command() {
+    local name="$1" resolved
+    resolved="$(command -v "${name}" 2>/dev/null || true)"
+    printf '%s\n' "${resolved:-${name}}"
+}
+
 VIDEO=""
 ROOT_DIR=""
 POSITIONAL_INPUT=""
@@ -18,8 +24,9 @@ elif [ -x "${SCRIPT_DIR}/../video-translator" ]; then
 else
     VIDEO_TRANSLATOR_BIN="${REPO_ROOT}/build/video-translator"
 fi
-FFMPEG="${FFMPEG:-/opt/homebrew/bin/ffmpeg}"
-CURL="${CURL:-/usr/bin/curl}"
+MYTUBE_DATA_DIR="${XDG_DATA_HOME:-${HOME}/.local/share}/mytube"
+FFMPEG="${FFMPEG:-$(resolve_runtime_command ffmpeg)}"
+CURL="${CURL:-$(resolve_runtime_command curl)}"
 HEALTH_CONNECT_TIMEOUT_SECONDS="${VIDEO_TRANSLATOR_CURL_CONNECT_TIMEOUT_SECONDS:-1}"
 HEALTH_MAX_TIME_SECONDS="${VIDEO_TRANSLATOR_CURL_MAX_TIME_SECONDS:-3}"
 LLAMA_READY_TIMEOUT_SECONDS="${VIDEO_TRANSLATOR_LLAMA_READY_TIMEOUT_SECONDS:-180}"
@@ -34,11 +41,11 @@ RUNNER_SHUTDOWN_MARGIN_SECONDS=1
 WATCHDOG_CANCEL_TERM_GRACE_SECONDS=0.1
 WATCHDOG_CANCEL_KILL_WAIT_SECONDS=0.2
 QUEUE_DRAIN_CLEANUP_FAILURE_STATUS=70
-WHISPER_CLI="${WHISPER_CLI:-${HOME}/Workspace/whisper.cpp/build/bin/whisper-cli}"
-WHISPER_MODEL="${WHISPER_MODEL:-${HOME}/Workspace/whisper.cpp/models/ggml-large-v3-turbo.bin}"
+WHISPER_CLI="${WHISPER_CLI:-$(resolve_runtime_command whisper-cli)}"
+WHISPER_MODEL="${WHISPER_MODEL:-${MYTUBE_DATA_DIR}/models/ggml-large-v3-turbo.bin}"
 ASR_BACKEND="${ASR_BACKEND:-whispercpp}"
-LLAMA_SERVER="${LLAMA_SERVER:-${HOME}/Workspace/llama.cpp/build-metal/bin/llama-server}"
-LLAMA_MODEL="${LLAMA_MODEL:-${HOME}/Workspace/llama.cpp/models/Qwen3.8-27B-UD-Q5_K_M.gguf}"
+LLAMA_SERVER="${LLAMA_SERVER:-$(resolve_runtime_command llama-server)}"
+LLAMA_MODEL="${LLAMA_MODEL:-${MYTUBE_DATA_DIR}/models/Qwen3.8-27B-UD-Q5_K_M.gguf}"
 LLAMA_HOST="${LLAMA_HOST:-127.0.0.1}"
 LLAMA_PORT="${LLAMA_PORT:-18080}"
 TRANSLATOR_MODEL="${TRANSLATOR_MODEL:-qwen3.8-27b-local}"
