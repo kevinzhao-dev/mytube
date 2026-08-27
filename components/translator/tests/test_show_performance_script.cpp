@@ -71,7 +71,7 @@ void write_fixture_db(const fs::path& db_path) {
     first.started_at_ms = 3000;
     first.duration_ms = 300;
     first.provider = "llamacpp";
-    first.model = "gemma4-local";
+    first.model = "qwen3.8-27b-local";
     first.segment_id = "seg_000001";
     first.prompt_tokens = 20;
     first.completion_tokens = 6;
@@ -134,7 +134,7 @@ void test_prints_summary_from_explicit_database() {
            "summary should include Whisper model");
     expect(result.stdout_text.find("LLM") != std::string::npos,
            "summary should include LLM section");
-    expect(result.stdout_text.find("llamacpp / gemma4-local") != std::string::npos,
+    expect(result.stdout_text.find("llamacpp / qwen3.8-27b-local") != std::string::npos,
            "summary should include LLM provider and model");
     expect(result.stdout_text.find("Tokens/sec") != std::string::npos,
            "summary should include throughput");

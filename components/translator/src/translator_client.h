@@ -31,7 +31,7 @@ using TranslatorMetricCallback = std::function<void(const TranslatorMetric&)>;
 
 struct TranslatorConfig {
     std::filesystem::path curl_executable = "/usr/bin/curl";
-    TranslatorEndpoint endpoint = plan_ollama_translator("gemma4:32b");
+    TranslatorEndpoint endpoint = plan_ollama_translator("qwen3.8:27b");
     std::filesystem::path request_dir;
     int max_tokens = 96;
     TranslatorMetricCallback metrics_callback;

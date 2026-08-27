@@ -32,7 +32,7 @@ struct RunOptions {
     std::filesystem::path whisper_executable = "whisper-cli";
     std::filesystem::path whisper_model;
     std::filesystem::path curl_executable = "curl";
-    TranslatorEndpoint translator_endpoint = plan_ollama_translator("gemma4:32b");
+    TranslatorEndpoint translator_endpoint = plan_ollama_translator("qwen3.8:27b");
     CancellationCheck cancellation_requested;
     bool preserve_existing_srt = false;
     std::filesystem::path zh_srt_path_override;

@@ -74,7 +74,7 @@ test("library event subscriber keeps routing translation lifecycle events after 
   source.emit("translation:error", { message: "model unavailable" });
   source.emit("translation:runtime", {
     action: "reused",
-    model: "gemma4-local",
+    model: "qwen3.8-27b-local",
     baseUrl: "http://127.0.0.1:18081/v1"
   });
   source.emit("translation:update", { inputPath: "/library/clip.mp4", status: "translating" });
@@ -87,7 +87,7 @@ test("library event subscriber keeps routing translation lifecycle events after 
   assert.deepEqual(errors, [{ message: "model unavailable" }]);
   assert.deepEqual(runtime, [{
     action: "reused",
-    model: "gemma4-local",
+    model: "qwen3.8-27b-local",
     baseUrl: "http://127.0.0.1:18081/v1"
   }]);
   assert.deepEqual(idle, [{}]);

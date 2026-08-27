@@ -43,6 +43,7 @@ CommandSpec plan_ffmpeg_audio_extract(const std::filesystem::path& input_mp4,
         "ffmpeg",
         {
             "-y",
+            "-nostdin",
             "-i",
             input_mp4.string(),
             "-vn",

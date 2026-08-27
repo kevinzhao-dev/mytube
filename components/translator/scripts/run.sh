@@ -38,10 +38,10 @@ WHISPER_CLI="${WHISPER_CLI:-${HOME}/Workspace/whisper.cpp/build/bin/whisper-cli}
 WHISPER_MODEL="${WHISPER_MODEL:-${HOME}/Workspace/whisper.cpp/models/ggml-large-v3-turbo.bin}"
 ASR_BACKEND="${ASR_BACKEND:-whispercpp}"
 LLAMA_SERVER="${LLAMA_SERVER:-${HOME}/Workspace/llama.cpp/build-metal/bin/llama-server}"
-LLAMA_MODEL="${LLAMA_MODEL:-${HOME}/Workspace/llama.cpp/models/gemma-4-26B-A4B-it-UD-Q5_K_M.gguf}"
+LLAMA_MODEL="${LLAMA_MODEL:-${HOME}/Workspace/llama.cpp/models/Qwen3.8-27B-UD-Q5_K_M.gguf}"
 LLAMA_HOST="${LLAMA_HOST:-127.0.0.1}"
 LLAMA_PORT="${LLAMA_PORT:-18080}"
-TRANSLATOR_MODEL="${TRANSLATOR_MODEL:-gemma4-local}"
+TRANSLATOR_MODEL="${TRANSLATOR_MODEL:-qwen3.8-27b-local}"
 TRANSLATOR_ENDPOINT_POLICY="${TRANSLATOR_ENDPOINT_POLICY:-}"
 LLAMA_CONTEXT="${LLAMA_CONTEXT:-4096}"
 LLAMA_N_GPU_LAYERS="${LLAMA_N_GPU_LAYERS:-all}"
@@ -145,7 +145,7 @@ Options:
   --llama-model PATH           llama.cpp GGUF model.
   --host HOST                  llama.cpp host. Default: 127.0.0.1
   --port PORT                  llama.cpp port. Default: 18080
-  --translator-model NAME      OpenAI-compatible model name / llama.cpp alias. Default: gemma4-local
+  --translator-model NAME      OpenAI-compatible model name / llama.cpp alias. Default: qwen3.8-27b-local
   --context TOKENS             llama.cpp context size. Default: 4096
   --ngl VALUE                  llama.cpp -ngl value. Default: all
   --no-start-server            Require an already-running llama.cpp server.
@@ -707,7 +707,7 @@ Options:
   --llama-model PATH           llama.cpp model file.
   --host HOST                  llama.cpp host. Default: 127.0.0.1
   --port PORT                  llama.cpp port. Default: 18080
-  --translator-model NAME      llama.cpp model alias. Default: gemma4-local
+  --translator-model NAME      llama.cpp model alias. Default: qwen3.8-27b-local
   --context TOKENS             llama.cpp context size. Default: 4096
   --ngl VALUE                  llama.cpp -ngl value. Default: all
   --no-start-server            Require an already healthy llama.cpp server.

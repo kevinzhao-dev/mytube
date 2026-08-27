@@ -193,7 +193,7 @@ function createFakeTranslatorFixture() {
     setImmediate(() => {
       child.stdout.write(
         "{\"type\":\"endpoint\",\"action\":\"reused\","
-          + "\"model\":\"gemma4-local\","
+          + "\"model\":\"qwen3.8-27b-local\","
           + "\"baseUrl\":\"http://127.0.0.1:18081/v1\"}\n"
       );
     });
@@ -313,7 +313,7 @@ test("Web translation runs one eligible selection through HTTP, SSE, and gracefu
     (await sse.waitFor("translation:runtime")).payload,
     {
       action: "reused",
-      model: "gemma4-local",
+      model: "qwen3.8-27b-local",
       baseUrl: "http://127.0.0.1:18081/v1"
     }
   );

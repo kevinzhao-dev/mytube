@@ -125,7 +125,7 @@ void test_extract_audio_reads_from_a_pinned_input_descriptor() {
            "ffmpeg must read the pinned descriptor rather than the replacement path");
     expect(result.command.stdin_fd == input_fd,
            "the planned ffmpeg command should retain the pinned descriptor");
-    expect(result.command.args.at(2) == "/dev/fd/0",
+    expect(result.command.args.at(3) == "/dev/fd/0",
            "ffmpeg should receive its pinned input through child stdin");
 }
 

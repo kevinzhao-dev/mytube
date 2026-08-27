@@ -32,6 +32,8 @@ void test_parses_fixture_workspace_resume_and_input() {
            "workspace root should be parsed");
     expect(result.options.input_path == fs::path("/clips/sample.mp4"),
            "input path should be parsed");
+    expect(result.options.translator_endpoint.model == "qwen3.8:27b",
+           "the direct CLI should default to Qwen3.8 27B");
 }
 
 void test_no_resume_overrides_default_resume() {
@@ -113,7 +115,7 @@ void test_parses_real_runtime_options() {
         "--translator",
         "llamacpp",
         "--translator-model",
-        "translategemma-12b",
+        "qwen-translation-27b",
         "--translator-base-url",
         "http://127.0.0.1:18080/v1",
         "/clips/sample.mp4",
@@ -127,7 +129,7 @@ void test_parses_real_runtime_options() {
     expect(result.options.curl_executable == fs::path("curl"), "curl option should parse");
     expect(result.options.translator_endpoint.provider == vt::TranslatorProvider::LlamaCpp,
            "translator provider should parse");
-    expect(result.options.translator_endpoint.model == "translategemma-12b",
+    expect(result.options.translator_endpoint.model == "qwen-translation-27b",
            "translator model should parse");
     expect(result.options.translator_endpoint.base_url == "http://127.0.0.1:18080/v1",
            "translator base URL should parse");
@@ -242,13 +244,13 @@ void test_queue_endpoint_policy_and_worker_override_parse() {
         "--worker-id", "web-1",
         "--stages", "whole",
         "--managed-translator-base-url", "http://127.0.0.1:18081/v1",
-        "--managed-translator-model", "gemma4-local",
+        "--managed-translator-model", "qwen3.8-27b-local",
     });
     expect(worker.managed_translator_base_url ==
                std::optional<std::string>("http://127.0.0.1:18081/v1"),
            "worker managed URL should parse");
     expect(worker.managed_translator_model ==
-               std::optional<std::string>("gemma4-local"),
+               std::optional<std::string>("qwen3.8-27b-local"),
            "worker managed model should parse");
 }
 
@@ -260,13 +262,13 @@ void test_rejects_invalid_or_misplaced_endpoint_policy_options() {
         {"run", "--translator-endpoint-policy", "managed", "/clips/a.mp4"},
         {"queue-worker", "--managed-translator-base-url",
          "http://127.0.0.1:18081/v1"},
-        {"queue-worker", "--managed-translator-model", "gemma4-local"},
+        {"queue-worker", "--managed-translator-model", "qwen3.8-27b-local"},
         {"queue-worker", "--managed-translator-base-url", "127.0.0.1:18081/v1",
-         "--managed-translator-model", "gemma4-local"},
+         "--managed-translator-model", "qwen3.8-27b-local"},
         {"queue-worker", "--managed-translator-base-url", "http://127.0.0.1:18081/v1",
          "--managed-translator-model", ""},
         {"queue-status", "--managed-translator-base-url",
-         "http://127.0.0.1:18081/v1", "--managed-translator-model", "gemma4-local"},
+         "http://127.0.0.1:18081/v1", "--managed-translator-model", "qwen3.8-27b-local"},
     };
 
     for (const std::vector<std::string>& args : invalid_arguments) {

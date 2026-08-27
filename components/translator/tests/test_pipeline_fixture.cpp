@@ -1793,7 +1793,7 @@ void test_managed_queue_worker_uses_runtime_endpoint_and_reports_policy() {
         "--queue-mode", "whole", "--ffmpeg", fake_ffmpeg.string(),
         "--whisper-cli", fake_whisper.string(), "--whisper-model", fake_model.string(),
         "--curl", fake_curl.string(), "--translator", "llamacpp",
-        "--translator-model", "gemma4-local", "--translator-base-url",
+        "--translator-model", "qwen3.8-27b-local", "--translator-base-url",
         "http://127.0.0.1:18080/v1", "--translator-endpoint-policy", "managed",
         input.string(),
     });
@@ -1811,7 +1811,7 @@ void test_managed_queue_worker_uses_runtime_endpoint_and_reports_policy() {
         "queue-worker", "--workspace-root", workspace_root.string(),
         "--worker-id", "managed-worker", "--stages", "whole", "--once",
         "--managed-translator-base-url", "http://127.0.0.1:18081/v1",
-        "--managed-translator-model", "gemma4-local",
+        "--managed-translator-model", "qwen3.8-27b-local",
     });
     expect(worker.exit_code == 0,
            "managed queue worker should succeed: " + worker.stderr_text);
@@ -1842,7 +1842,7 @@ void test_pinned_queue_worker_ignores_managed_runtime_endpoint() {
         "--queue-mode", "whole", "--ffmpeg", fake_ffmpeg.string(),
         "--whisper-cli", fake_whisper.string(), "--whisper-model", fake_model.string(),
         "--curl", fake_curl.string(), "--translator", "llamacpp",
-        "--translator-model", "gemma4-local", "--translator-base-url",
+        "--translator-model", "qwen3.8-27b-local", "--translator-base-url",
         "http://127.0.0.1:18080/v1", "--translator-endpoint-policy", "pinned",
         input.string(),
     });
@@ -1853,7 +1853,7 @@ void test_pinned_queue_worker_ignores_managed_runtime_endpoint() {
         "queue-worker", "--workspace-root", workspace_root.string(),
         "--worker-id", "pinned-worker", "--stages", "whole", "--once",
         "--managed-translator-base-url", "http://127.0.0.1:18081/v1",
-        "--managed-translator-model", "gemma4-local",
+        "--managed-translator-model", "qwen3.8-27b-local",
     });
     expect(worker.exit_code == 0,
            "pinned queue worker should succeed: " + worker.stderr_text);
@@ -1881,7 +1881,7 @@ void test_legacy_endpoint_policy_inference_is_narrow() {
         std::vector<std::string> submit_args{
             "queue-submit", "--fixture", "--workspace-root", workspace_root.string(),
             "--queue-mode", mode, "--translator", "llamacpp",
-            "--translator-model", "gemma4-local", "--translator-base-url", base_url,
+            "--translator-model", "qwen3.8-27b-local", "--translator-base-url", base_url,
             "--translator-endpoint-policy", "managed",
         };
         if (strict) {
@@ -2658,7 +2658,7 @@ void test_real_pipeline_cleans_completed_audio_and_resumes_without_rerunning_aud
     options.whisper_executable = fake_whisper;
     options.whisper_model = fake_model;
     options.curl_executable = fake_curl;
-    options.translator_endpoint = vt::plan_ollama_translator("gemma4:32b");
+    options.translator_endpoint = vt::plan_ollama_translator("qwen3.8:27b");
 
     vt::RunResult first = vt::run_pipeline(options);
 
@@ -2708,7 +2708,7 @@ void test_real_pipeline_can_keep_completed_audio_for_debugging() {
     options.whisper_executable = fake_whisper;
     options.whisper_model = fake_model;
     options.curl_executable = fake_curl;
-    options.translator_endpoint = vt::plan_ollama_translator("gemma4:32b");
+    options.translator_endpoint = vt::plan_ollama_translator("qwen3.8:27b");
 
     vt::RunResult result = vt::run_pipeline(options);
 
@@ -2739,7 +2739,7 @@ void test_real_pipeline_wires_external_adapters() {
     options.whisper_executable = fake_whisper;
     options.whisper_model = fake_model;
     options.curl_executable = fake_curl;
-    options.translator_endpoint = vt::plan_ollama_translator("gemma4:32b");
+    options.translator_endpoint = vt::plan_ollama_translator("qwen3.8:27b");
 
     vt::RunResult result = vt::run_pipeline(options);
 
@@ -2793,7 +2793,7 @@ void test_real_pipeline_skips_zero_duration_segments_when_exporting_srt() {
     options.whisper_executable = fake_whisper;
     options.whisper_model = fake_model;
     options.curl_executable = fake_curl;
-    options.translator_endpoint = vt::plan_ollama_translator("gemma4:32b");
+    options.translator_endpoint = vt::plan_ollama_translator("qwen3.8:27b");
     options.export_ja_srt = true;
 
     vt::RunResult result = vt::run_pipeline(options);
@@ -2839,7 +2839,7 @@ void test_real_pipeline_reruns_invalid_translated_resume_artifact() {
     options.whisper_executable = fake_whisper;
     options.whisper_model = fake_model;
     options.curl_executable = fake_curl;
-    options.translator_endpoint = vt::plan_ollama_translator("gemma4:32b");
+    options.translator_endpoint = vt::plan_ollama_translator("qwen3.8:27b");
 
     vt::RunResult first = vt::run_pipeline(options);
 
@@ -2879,7 +2879,7 @@ void test_real_pipeline_reruns_hash_mismatched_translated_artifact() {
     options.whisper_executable = fake_whisper;
     options.whisper_model = fake_model;
     options.curl_executable = fake_curl;
-    options.translator_endpoint = vt::plan_ollama_translator("gemma4:32b");
+    options.translator_endpoint = vt::plan_ollama_translator("qwen3.8:27b");
 
     vt::RunResult first = vt::run_pipeline(options);
 

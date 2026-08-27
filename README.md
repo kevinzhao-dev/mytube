@@ -171,6 +171,16 @@ pp --mute ~/Downloads
 
 ### Generate subtitles
 
+Download the default Qwen3.8-27B `UD-Q5_K_M` translation model before the
+first run:
+
+```sh
+mkdir -p ~/Workspace/llama.cpp/models
+curl -L --fail --continue-at - \
+  -o ~/Workspace/llama.cpp/models/Qwen3.8-27B-UD-Q5_K_M.gguf \
+  'https://huggingface.co/unsloth/Qwen3.8-27B-GGUF/resolve/main/Qwen3.8-27B-UD-Q5_K_M.gguf?download=true'
+```
+
 From `components/translator`, use the local runner with one video or a directory:
 
 ```sh

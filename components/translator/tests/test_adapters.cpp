@@ -20,15 +20,17 @@ void test_plans_ffmpeg_audio_extract_command() {
         "/clips/input video.mp4", "/workspace/audio.wav");
 
     expect(command.executable == "ffmpeg", "ffmpeg executable should be used");
-    expect(command.args.size() == 11, "ffmpeg command should have expected args");
+    expect(command.args.size() == 12, "ffmpeg command should have expected args");
     expect(command.args[0] == "-y", "ffmpeg should overwrite generated audio");
-    expect(command.args[1] == "-i", "ffmpeg should provide input flag");
-    expect(command.args[2] == "/clips/input video.mp4", "ffmpeg input should be preserved");
-    expect(command.args[5] == "1", "ffmpeg should request mono audio");
-    expect(command.args[7] == "16000", "ffmpeg should request 16kHz audio");
-    expect(command.args[8] == "-acodec", "ffmpeg should set wav codec");
-    expect(command.args[9] == "pcm_s16le", "ffmpeg should request PCM wav");
-    expect(command.args[10] == "/workspace/audio.wav", "ffmpeg output should be preserved");
+    expect(command.args[1] == "-nostdin",
+           "ffmpeg should not read job-control input from the terminal");
+    expect(command.args[2] == "-i", "ffmpeg should provide input flag");
+    expect(command.args[3] == "/clips/input video.mp4", "ffmpeg input should be preserved");
+    expect(command.args[6] == "1", "ffmpeg should request mono audio");
+    expect(command.args[8] == "16000", "ffmpeg should request 16kHz audio");
+    expect(command.args[9] == "-acodec", "ffmpeg should set wav codec");
+    expect(command.args[10] == "pcm_s16le", "ffmpeg should request PCM wav");
+    expect(command.args[11] == "/workspace/audio.wav", "ffmpeg output should be preserved");
 }
 
 void test_plans_whispercpp_json_command() {
@@ -52,15 +54,15 @@ void test_plans_whispercpp_json_command() {
 }
 
 void test_plans_translator_endpoints() {
-    vt::TranslatorEndpoint ollama = vt::plan_ollama_translator("gemma4:32b");
+    vt::TranslatorEndpoint ollama = vt::plan_ollama_translator("qwen3.8:27b");
     expect(ollama.provider == vt::TranslatorProvider::Ollama, "provider should be Ollama");
     expect(ollama.base_url == "http://127.0.0.1:11434/v1", "Ollama base URL should default");
-    expect(ollama.model == "gemma4:32b", "Ollama model should match");
+    expect(ollama.model == "qwen3.8:27b", "Ollama model should match");
 
-    vt::TranslatorEndpoint llama = vt::plan_llamacpp_translator("translategemma-12b");
+    vt::TranslatorEndpoint llama = vt::plan_llamacpp_translator("qwen-translation-27b");
     expect(llama.provider == vt::TranslatorProvider::LlamaCpp, "provider should be llama.cpp");
     expect(llama.base_url == "http://127.0.0.1:8080/v1", "llama.cpp base URL should default");
-    expect(llama.model == "translategemma-12b", "llama.cpp model should match");
+    expect(llama.model == "qwen-translation-27b", "llama.cpp model should match");
 }
 
 void test_renders_command_for_logs_with_quotes() {

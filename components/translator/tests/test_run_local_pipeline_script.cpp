@@ -127,7 +127,7 @@ void write_executable(const fs::path& path,
 }
 
 void write_healthy_llamacpp_curl(const fs::path& path,
-                                 const std::string& model = "gemma4-local") {
+                                 const std::string& model = "qwen3.8-27b-local") {
     write_executable(
         path,
         "#!/bin/sh\n"
@@ -345,7 +345,7 @@ FakeRuntime make_fake_runtime(const fs::path& dir) {
     runtime.whisper_cli = dir / "whisper-cli";
     runtime.whisper_model = dir / "ggml-large-v3-turbo.bin";
     runtime.llama_server = dir / "llama-server";
-    runtime.llama_model = dir / "gemma.gguf";
+    runtime.llama_model = dir / "qwen3.8.gguf";
     runtime.workspace = dir / "workspace";
 
     write_executable(runtime.video_translator);
@@ -368,7 +368,7 @@ std::vector<std::string> runtime_args(const FakeRuntime& runtime) {
         "--whisper-model", runtime.whisper_model.string(),
         "--llama-server", runtime.llama_server.string(),
         "--llama-model", runtime.llama_model.string(),
-        "--translator-model", "gemma4-local",
+        "--translator-model", "qwen3.8-27b-local",
         "--port", "19090",
     };
 }
@@ -501,7 +501,7 @@ void test_queue_drain_starts_one_server_and_one_whole_stage_worker() {
         "[ -f '" + healthy_marker.string() + "' ] || exit 22\n"
         "case \"$*\" in\n"
         "  *'/health'*) printf '{\"status\":true}\\n'; exit 0 ;;\n"
-        "  *'/v1/models'*) printf '{\"data\":[{\"id\":\"gemma4-local\"}]}\\n'; exit 0 ;;\n"
+        "  *'/v1/models'*) printf '{\"data\":[{\"id\":\"qwen3.8-27b-local\"}]}\\n'; exit 0 ;;\n"
         "esac\n"
         "exit 22\n");
     write_executable(
@@ -553,7 +553,7 @@ void test_queue_drain_broker_reuses_a_later_compatible_endpoint() {
         "  *':18080/health'*) printf '{\"status\":true}\\n'; exit 0 ;;\n"
         "  *':18080/v1/models'*) printf '<html>Open WebUI</html>\\n'; exit 0 ;;\n"
         "  *':18081/health'*) printf '{\"status\":true}\\n'; exit 0 ;;\n"
-        "  *':18081/v1/models'*) printf '{\"data\":[{\"id\":\"gemma4-local\"}]}\\n'; exit 0 ;;\n"
+        "  *':18081/v1/models'*) printf '{\"data\":[{\"id\":\"qwen3.8-27b-local\"}]}\\n'; exit 0 ;;\n"
         "esac\n"
         "exit 7\n");
     write_executable(
@@ -585,7 +585,7 @@ void test_queue_drain_broker_reuses_a_later_compatible_endpoint() {
            "broker should report the incompatible 18080 without its response body");
     expect(result.stdout_text.find(
                "{\"type\":\"endpoint\",\"action\":\"reused\","
-               "\"model\":\"gemma4-local\","
+               "\"model\":\"qwen3.8-27b-local\","
                "\"baseUrl\":\"http://127.0.0.1:18081/v1\"}") !=
                std::string::npos,
            "broker should report the compatible reused endpoint");
@@ -598,7 +598,7 @@ void test_queue_drain_broker_reuses_a_later_compatible_endpoint() {
     expect(log.find("--managed-translator-base-url http://127.0.0.1:18081/v1") !=
                std::string::npos,
            "queue worker must receive the exact broker-selected endpoint");
-    expect(log.find("--managed-translator-model gemma4-local") != std::string::npos,
+    expect(log.find("--managed-translator-model qwen3.8-27b-local") != std::string::npos,
            "queue worker must receive the broker-selected model contract");
 }
 
@@ -617,7 +617,7 @@ void test_queue_drain_broker_starts_the_first_available_later_endpoint() {
         "  *':18081/health'*) [ -f '" + healthy_18081.string() + "' ] || exit 7; "
             "printf '{\"status\":true}\\n'; exit 0 ;;\n"
         "  *':18081/v1/models'*) [ -f '" + healthy_18081.string() + "' ] || exit 7; "
-            "printf '{\"data\":[{\"id\":\"gemma4-local\"}]}\\n'; exit 0 ;;\n"
+            "printf '{\"data\":[{\"id\":\"qwen3.8-27b-local\"}]}\\n'; exit 0 ;;\n"
         "esac\n"
         "exit 7\n");
     write_executable(
@@ -649,7 +649,7 @@ void test_queue_drain_broker_starts_the_first_available_later_endpoint() {
            "broker should start a later available endpoint: " + result.stderr_text);
     expect_valid_json_lines(result.stdout_text, "owned broker stdout");
     expect(result.stdout_text.find(
-               "\"action\":\"started\",\"model\":\"gemma4-local\","
+               "\"action\":\"started\",\"model\":\"qwen3.8-27b-local\","
                "\"baseUrl\":\"http://127.0.0.1:18081/v1\"") != std::string::npos,
            "broker should report the owned endpoint it started");
     const std::string log = read_file(tool_log);
@@ -677,7 +677,7 @@ void test_queue_drain_broker_recovers_from_a_bind_race() {
         "  *':18082/health'*) [ -f '" + healthy_18082.string() + "' ] || exit 7; "
             "printf '{\"status\":true}\\n'; exit 0 ;;\n"
         "  *':18082/v1/models'*) [ -f '" + healthy_18082.string() + "' ] || exit 7; "
-            "printf '{\"data\":[{\"id\":\"gemma4-local\"}]}\\n'; exit 0 ;;\n"
+            "printf '{\"data\":[{\"id\":\"qwen3.8-27b-local\"}]}\\n'; exit 0 ;;\n"
         "esac\n"
         "exit 7\n");
     write_executable(
@@ -798,7 +798,7 @@ void test_real_queue_drain_uses_the_broker_selected_endpoint_for_a_strict_job() 
         "  *':18080/v1/chat/completions'*) : > '" + stale_endpoint_used.string() +
             "'; exit 22 ;;\n"
         "  *':18081/health'*) printf '{\"status\":true}\\n'; exit 0 ;;\n"
-        "  *':18081/v1/models'*) printf '{\"data\":[{\"id\":\"gemma4-local\"}]}\\n'; exit 0 ;;\n"
+        "  *':18081/v1/models'*) printf '{\"data\":[{\"id\":\"qwen3.8-27b-local\"}]}\\n'; exit 0 ;;\n"
         "  *':18081/v1/chat/completions'*) "
             "printf '{\"choices\":[{\"message\":{\"content\":\"你好\"}}]}'; exit 0 ;;\n"
         "esac\n"
@@ -836,7 +836,7 @@ void test_real_queue_drain_uses_the_broker_selected_endpoint_for_a_strict_job() 
     expect(drain.exit_code == 0,
            "real queue drain should use the broker endpoint: " + drain.stderr_text);
     expect(drain.stdout_text.find(
-               "\"action\":\"reused\",\"model\":\"gemma4-local\","
+               "\"action\":\"reused\",\"model\":\"qwen3.8-27b-local\","
                "\"baseUrl\":\"http://127.0.0.1:18081/v1\"") != std::string::npos,
            "real queue drain should report the reused 18081 endpoint");
     expect(fs::is_regular_file(library_root / "strict-managed.srt"),
@@ -893,7 +893,7 @@ void test_queue_drain_reaps_cancelled_watchdog_groups_before_returning() {
         "[ -f '" + healthy_marker.string() + "' ] || exit 22\n"
         "case \"$*\" in\n"
         "  *'/health'*) printf '{\"status\":true}\\n'; exit 0 ;;\n"
-        "  *'/v1/models'*) printf '{\"data\":[{\"id\":\"gemma4-local\"}]}\\n'; exit 0 ;;\n"
+        "  *'/v1/models'*) printf '{\"data\":[{\"id\":\"qwen3.8-27b-local\"}]}\\n'; exit 0 ;;\n"
         "esac\n"
         "exit 22\n");
     write_executable(
@@ -1406,7 +1406,7 @@ void test_batch_cleanup_stops_only_the_server_bound_to_its_ownership_record() {
         "[ -f '" + healthy_marker.string() + "' ] || exit 22\n"
         "case \"$*\" in\n"
         "  *'/health'*) printf '{\"status\":true}\\n'; exit 0 ;;\n"
-        "  *'/v1/models'*) printf '{\"data\":[{\"id\":\"gemma4-local\"}]}\\n'; exit 0 ;;\n"
+        "  *'/v1/models'*) printf '{\"data\":[{\"id\":\"qwen3.8-27b-local\"}]}\\n'; exit 0 ;;\n"
         "esac\n"
         "exit 22\n");
     write_executable(
@@ -1531,7 +1531,7 @@ void test_queue_drain_kills_and_reaps_a_term_ignoring_owned_llama_group() {
         "[ -f '" + healthy_marker.string() + "' ] || exit 22\n"
         "case \"$*\" in\n"
         "  *'/health'*) printf '{\"status\":true}\\n'; exit 0 ;;\n"
-        "  *'/v1/models'*) printf '{\"data\":[{\"id\":\"gemma4-local\"}]}\\n'; exit 0 ;;\n"
+        "  *'/v1/models'*) printf '{\"data\":[{\"id\":\"qwen3.8-27b-local\"}]}\\n'; exit 0 ;;\n"
         "esac\n"
         "exit 22\n");
     write_executable(
@@ -1594,7 +1594,7 @@ void test_terminated_queue_drain_stops_worker_before_releasing_lease() {
         "[ -f '" + healthy_marker.string() + "' ] || exit 22\n"
         "case \"$*\" in\n"
         "  *'/health'*) printf '{\"status\":true}\\n'; exit 0 ;;\n"
-        "  *'/v1/models'*) printf '{\"data\":[{\"id\":\"gemma4-local\"}]}\\n'; exit 0 ;;\n"
+        "  *'/v1/models'*) printf '{\"data\":[{\"id\":\"qwen3.8-27b-local\"}]}\\n'; exit 0 ;;\n"
         "esac\n"
         "exit 22\n");
     write_executable(
@@ -1843,7 +1843,7 @@ void test_terminated_queue_drain_bounds_a_stuck_lease_release_before_llama_clean
         "[ -f '" + healthy_marker.string() + "' ] || exit 22\n"
         "case \"$*\" in\n"
         "  *'/health'*) printf '{\"status\":true}\\n'; exit 0 ;;\n"
-        "  *'/v1/models'*) printf '{\"data\":[{\"id\":\"gemma4-local\"}]}\\n'; exit 0 ;;\n"
+        "  *'/v1/models'*) printf '{\"data\":[{\"id\":\"qwen3.8-27b-local\"}]}\\n'; exit 0 ;;\n"
         "esac\n"
         "exit 22\n");
     write_executable(
@@ -1964,7 +1964,7 @@ void test_repeated_group_terms_cannot_abandon_queue_drain_cleanup() {
         "[ -f '" + healthy_marker.string() + "' ] || exit 22\n"
         "case \"$*\" in\n"
         "  *'/health'*) printf '{\"status\":true}\\n'; exit 0 ;;\n"
-        "  *'/v1/models'*) printf '{\"data\":[{\"id\":\"gemma4-local\"}]}\\n'; exit 0 ;;\n"
+        "  *'/v1/models'*) printf '{\"data\":[{\"id\":\"qwen3.8-27b-local\"}]}\\n'; exit 0 ;;\n"
         "esac\n"
         "exit 22\n");
     write_executable(
@@ -2153,7 +2153,7 @@ void test_dry_run_prints_llama_and_pipeline_commands() {
     fs::path whisper_cli = dir / "whisper-cli";
     fs::path whisper_model = dir / "ggml-large-v3-turbo.bin";
     fs::path llama_server = dir / "llama-server";
-    fs::path llama_model = dir / "gemma.gguf";
+    fs::path llama_model = dir / "qwen3.8.gguf";
 
     write_file(video, "fake mp4");
     write_file(whisper_model, "fake whisper model");
@@ -2175,7 +2175,7 @@ void test_dry_run_prints_llama_and_pipeline_commands() {
         "--whisper-model", whisper_model.string(),
         "--llama-server", llama_server.string(),
         "--llama-model", llama_model.string(),
-        "--translator-model", "gemma4-local",
+        "--translator-model", "qwen3.8-27b-local",
         "--port", "19090",
     });
 
@@ -2216,7 +2216,7 @@ void test_dry_run_can_submit_to_queue() {
     fs::path whisper_cli = dir / "whisper-cli";
     fs::path whisper_model = dir / "ggml-large-v3-turbo.bin";
     fs::path llama_server = dir / "llama-server";
-    fs::path llama_model = dir / "gemma.gguf";
+    fs::path llama_model = dir / "qwen3.8.gguf";
 
     write_file(video, "fake mp4");
     write_file(whisper_model, "fake whisper model");
@@ -2249,6 +2249,9 @@ void test_dry_run_can_submit_to_queue() {
            "queue dry-run should use queue-submit subcommand");
     expect(result.stdout_text.find("--queue-mode stage") != std::string::npos,
            "queue dry-run should pass queue mode");
+    expect(result.stdout_text.find("--translator-model qwen3.8-27b-local") !=
+               std::string::npos,
+           "the local runner should default to Qwen3.8 27B");
     expect(result.stdout_text.find("--workspace-root " + workspace.string()) !=
                std::string::npos,
            "queue dry-run should pass workspace root");
@@ -2342,7 +2345,7 @@ void test_dry_run_auto_queue_submits_when_worker_is_active() {
     fs::path whisper_cli = dir / "whisper-cli";
     fs::path whisper_model = dir / "ggml-large-v3-turbo.bin";
     fs::path llama_server = dir / "llama-server";
-    fs::path llama_model = dir / "gemma.gguf";
+    fs::path llama_model = dir / "qwen3.8.gguf";
 
     write_file(video, "fake mp4");
     write_file(whisper_model, "fake whisper model");
@@ -2566,7 +2569,7 @@ void test_dry_run_can_enable_japanese_srt_export() {
     fs::path whisper_cli = dir / "whisper-cli";
     fs::path whisper_model = dir / "ggml-large-v3-turbo.bin";
     fs::path llama_server = dir / "llama-server";
-    fs::path llama_model = dir / "gemma.gguf";
+    fs::path llama_model = dir / "qwen3.8.gguf";
 
     write_file(video, "fake mp4");
     write_file(whisper_model, "fake whisper model");
@@ -2604,7 +2607,7 @@ void test_dry_run_can_keep_workspace_audio() {
     fs::path whisper_cli = dir / "whisper-cli";
     fs::path whisper_model = dir / "ggml-large-v3-turbo.bin";
     fs::path llama_server = dir / "llama-server";
-    fs::path llama_model = dir / "gemma.gguf";
+    fs::path llama_model = dir / "qwen3.8.gguf";
 
     write_file(video, "fake mp4");
     write_file(whisper_model, "fake whisper model");
@@ -2699,14 +2702,14 @@ void test_normal_run_hides_commands_unless_verbose() {
     fs::path whisper_cli = dir / "whisper-cli";
     fs::path whisper_model = dir / "ggml-large-v3-turbo.bin";
     fs::path llama_server = dir / "llama-server";
-    fs::path llama_model = dir / "gemma.gguf";
+    fs::path llama_model = dir / "qwen3.8.gguf";
 
     write_file(video, "fake mp4");
     write_file(whisper_model, "fake whisper model");
     write_file(llama_model, "fake llama model");
     write_executable(video_translator, "#!/bin/sh\nprintf 'fake pipeline ok\\n'\nexit 0\n");
     write_executable(ffmpeg);
-    write_healthy_llamacpp_curl(curl);
+    write_healthy_llamacpp_curl(curl, "qwen3.8-27b-local");
     write_executable(whisper_cli);
     write_executable(llama_server);
 
@@ -2760,7 +2763,7 @@ void test_health_endpoint_alone_does_not_reuse_non_llamacpp_server() {
     fs::path whisper_cli = dir / "whisper-cli";
     fs::path whisper_model = dir / "ggml-large-v3-turbo.bin";
     fs::path llama_server = dir / "llama-server";
-    fs::path llama_model = dir / "gemma.gguf";
+    fs::path llama_model = dir / "qwen3.8.gguf";
     fs::path pipeline_log = dir / "pipeline.log";
 
     write_file(video, "fake mp4");
@@ -2795,7 +2798,7 @@ void test_health_endpoint_alone_does_not_reuse_non_llamacpp_server() {
         "--whisper-model", whisper_model.string(),
         "--llama-server", llama_server.string(),
         "--llama-model", llama_model.string(),
-        "--translator-model", "gemma4-local",
+        "--translator-model", "qwen3.8-27b-local",
     });
 
     expect(result.exit_code != 0,
@@ -2817,7 +2820,7 @@ void test_show_performance_runs_summary_after_success() {
     fs::path whisper_cli = dir / "whisper-cli";
     fs::path whisper_model = dir / "ggml-large-v3-turbo.bin";
     fs::path llama_server = dir / "llama-server";
-    fs::path llama_model = dir / "gemma.gguf";
+    fs::path llama_model = dir / "qwen3.8.gguf";
     fs::path show_performance = dir / "show-performance.sh";
     fs::path show_log = dir / "show-performance.log";
 
@@ -2826,7 +2829,7 @@ void test_show_performance_runs_summary_after_success() {
     write_file(llama_model, "fake llama model");
     write_executable(video_translator, "#!/bin/sh\nprintf 'fake pipeline ok\\n'\nexit 0\n");
     write_executable(ffmpeg);
-    write_healthy_llamacpp_curl(curl);
+    write_healthy_llamacpp_curl(curl, "qwen3.8-27b-local");
     write_executable(whisper_cli);
     write_executable(llama_server);
     write_executable(

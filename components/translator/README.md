@@ -37,14 +37,19 @@ cd ~/Workspace/whisper.cpp
 bash models/download-ggml-model.sh large-v3-turbo
 ```
 
+The default translator is the 19.8 GB `UD-Q5_K_M` quantization of
+Qwen3.8-27B. Download it before the first run using the command in the
+[root setup guide](../../README.md#generate-subtitles). The expected local
+path is `~/Workspace/llama.cpp/models/Qwen3.8-27B-UD-Q5_K_M.gguf`.
+
 For llama.cpp server, start an OpenAI-compatible local endpoint. Example:
 
 ```sh
 ~/Workspace/llama.cpp/build-metal/bin/llama-server \
-  -m ~/Workspace/llama.cpp/models/gemma-4-26B-A4B-it-UD-Q5_K_M.gguf \
+  -m ~/Workspace/llama.cpp/models/Qwen3.8-27B-UD-Q5_K_M.gguf \
   --host 127.0.0.1 \
   --port 18080 \
-  --alias gemma4-local \
+  --alias qwen3.8-27b-local \
   -ngl all \
   -c 4096 \
   --reasoning off
@@ -82,6 +87,9 @@ Useful checks and overrides:
 ./scripts/run.sh --stop-on-error ~/Downloads
 ./scripts/run.sh --workspace-root "$HOME/translate-output" /path/to/video.mp4
 ```
+
+Use `--no-resume` when comparing translators so a completed translation
+checkpoint from a previous model is not reused.
 
 Use `--no-resume` when comparing ASR models on the same video; otherwise a
 previous `asr.ja.jsonl` checkpoint can be reused.
@@ -381,7 +389,7 @@ Use the lower-level CLI directly when you want full control:
   --whisper-model "$HOME/Workspace/whisper.cpp/models/ggml-large-v3-turbo.bin" \
   --curl /usr/bin/curl \
   --translator llamacpp \
-  --translator-model gemma4-local \
+  --translator-model qwen3.8-27b-local \
   --translator-base-url http://127.0.0.1:18080/v1 \
   /path/to/video.mp4
 ```

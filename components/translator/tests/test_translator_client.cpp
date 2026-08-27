@@ -74,7 +74,7 @@ void test_translates_segments_and_writes_jsonl() {
 
     vt::TranslatorConfig config;
     config.curl_executable = fake_curl;
-    config.endpoint = vt::plan_ollama_translator("gemma4:32b");
+    config.endpoint = vt::plan_ollama_translator("qwen3.8:27b");
     config.request_dir = dir / "requests";
 
     std::vector<vt::JsonlSegment> translated =
@@ -82,7 +82,7 @@ void test_translates_segments_and_writes_jsonl() {
 
     expect(translated.size() == 1, "one segment should translate");
     expect(translated[0].target_text == u8"你好", "translated text should come from response");
-    expect(translated[0].translator_backend == "ollama:gemma4:32b",
+    expect(translated[0].translator_backend == "ollama:qwen3.8:27b",
            "translator backend should be recorded");
     expect(fs::exists(output_jsonl), "translated JSONL should be written");
     expect(fs::exists(config.request_dir / "seg_000001.request.json"),
@@ -105,7 +105,7 @@ void test_emits_estimated_segment_metric_when_usage_missing() {
     std::vector<vt::TranslatorMetric> metrics;
     vt::TranslatorConfig config;
     config.curl_executable = fake_curl;
-    config.endpoint = vt::plan_ollama_translator("gemma4:32b");
+    config.endpoint = vt::plan_ollama_translator("qwen3.8:27b");
     config.request_dir = dir / "requests";
     config.metrics_callback = [&](const vt::TranslatorMetric& metric) {
         metrics.push_back(metric);
@@ -117,7 +117,7 @@ void test_emits_estimated_segment_metric_when_usage_missing() {
     expect(metrics[0].segment_id == "seg_000001", "segment ID should be recorded");
     expect(metrics[0].status == "succeeded", "metric should succeed");
     expect(metrics[0].provider == "ollama", "provider should be recorded");
-    expect(metrics[0].model == "gemma4:32b", "model should be recorded");
+    expect(metrics[0].model == "qwen3.8:27b", "model should be recorded");
     expect(metrics[0].token_source == "estimated", "missing usage should estimate tokens");
     expect(metrics[0].prompt_tokens.has_value(), "estimated prompt tokens should exist");
     expect(metrics[0].completion_tokens.has_value(), "estimated completion tokens should exist");
@@ -136,7 +136,7 @@ void test_emits_usage_segment_metric_when_response_includes_usage() {
     std::vector<vt::TranslatorMetric> metrics;
     vt::TranslatorConfig config;
     config.curl_executable = fake_curl;
-    config.endpoint = vt::plan_llamacpp_translator("gemma4-local");
+    config.endpoint = vt::plan_llamacpp_translator("qwen3.8-27b-local");
     config.request_dir = dir / "requests";
     config.metrics_callback = [&](const vt::TranslatorMetric& metric) {
         metrics.push_back(metric);
@@ -159,7 +159,7 @@ void test_decodes_escaped_response_content() {
 
     vt::TranslatorConfig config;
     config.curl_executable = fake_curl;
-    config.endpoint = vt::plan_llamacpp_translator("translategemma");
+    config.endpoint = vt::plan_llamacpp_translator("qwen-translation");
     config.request_dir = dir / "requests";
 
     std::vector<vt::JsonlSegment> translated =
@@ -175,7 +175,7 @@ void test_llamacpp_request_disables_thinking() {
 
     vt::TranslatorConfig config;
     config.curl_executable = fake_curl;
-    config.endpoint = vt::plan_llamacpp_translator("gemma4-local");
+    config.endpoint = vt::plan_llamacpp_translator("qwen3.8-27b-local");
     config.request_dir = dir / "requests";
 
     (void)vt::translate_segments_openai_compatible({make_segment()}, config, dir / "out.jsonl");
@@ -198,7 +198,7 @@ void test_request_json_replaces_invalid_utf8() {
 
     vt::TranslatorConfig config;
     config.curl_executable = fake_curl;
-    config.endpoint = vt::plan_llamacpp_translator("gemma4-local");
+    config.endpoint = vt::plan_llamacpp_translator("qwen3.8-27b-local");
     config.request_dir = dir / "requests";
 
     (void)vt::translate_segments_openai_compatible({segment}, config, dir / "out.jsonl");
@@ -220,7 +220,7 @@ void test_throws_on_curl_failure() {
 
     vt::TranslatorConfig config;
     config.curl_executable = fake_curl;
-    config.endpoint = vt::plan_ollama_translator("gemma4:32b");
+    config.endpoint = vt::plan_ollama_translator("qwen3.8:27b");
     config.request_dir = dir / "requests";
     std::vector<vt::TranslatorMetric> metrics;
     config.metrics_callback = [&](const vt::TranslatorMetric& metric) {
@@ -253,7 +253,7 @@ void test_throws_on_empty_translation_content() {
 
     vt::TranslatorConfig config;
     config.curl_executable = fake_curl;
-    config.endpoint = vt::plan_llamacpp_translator("gemma4-local");
+    config.endpoint = vt::plan_llamacpp_translator("qwen3.8-27b-local");
     config.request_dir = dir / "requests";
 
     bool rejected = false;

@@ -85,7 +85,7 @@ void test_performance_event_persists_after_reopen() {
         event.started_at_ms = 1000;
         event.duration_ms = 250;
         event.provider = "llamacpp";
-        event.model = "gemma4-local";
+        event.model = "qwen3.8-27b-local";
         event.segment_id = "seg_000001";
         event.prompt_tokens = 20;
         event.completion_tokens = 6;

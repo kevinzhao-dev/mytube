@@ -1469,7 +1469,7 @@ test("runner endpoint JSONL publishes the selected runtime without leaking candi
     "{\"type\":\"candidate-rejected\",\"port\":18080,"
       + "\"category\":\"incompatible_http\"}\n"
       + "{\"type\":\"endpoint\",\"action\":\"reused\","
-      + "\"model\":\"gemma4-local\","
+      + "\"model\":\"qwen3.8-27b-local\","
       + "\"baseUrl\":\"http://127.0.0.1:18081/v1\"}\n"
   );
   await flushEvents();
@@ -1478,7 +1478,7 @@ test("runner endpoint JSONL publishes the selected runtime without leaking candi
     type: "translation:runtime",
     payload: {
       action: "reused",
-      model: "gemma4-local",
+      model: "qwen3.8-27b-local",
       baseUrl: "http://127.0.0.1:18081/v1"
     }
   }]);
@@ -1497,7 +1497,7 @@ test("runner structured error wins over status and bounded stderr fallback", asy
   child.stderr.write("bind failed on an unrelated service\n");
   child.stdout.write(
     "{\"type\":\"error\",\"category\":\"endpoint_range_exhausted\","
-      + "\"message\":\"No compatible gemma4-local endpoint found on ports 18080..18089\"}\n"
+      + "\"message\":\"No compatible qwen3.8-27b-local endpoint found on ports 18080..18089\"}\n"
   );
   child.emit("exit", 1, null);
   await flushEvents();
@@ -1505,7 +1505,7 @@ test("runner structured error wins over status and bounded stderr fallback", asy
   assert.deepEqual(events.filter(({ type }) => type === "translation:error"), [{
     type: "translation:error",
     payload: {
-      message: "No compatible gemma4-local endpoint found on ports 18080..18089"
+      message: "No compatible qwen3.8-27b-local endpoint found on ports 18080..18089"
     }
   }]);
 });
