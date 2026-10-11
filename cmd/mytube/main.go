@@ -50,6 +50,13 @@ Options:
   --whisper-model PATH     whisper.cpp model file
   --ffmpeg PATH            ffmpeg executable
   --curl PATH              curl executable
+  --translator-endpoints ROUTES
+                           Ordered translation routes, tried until one is
+                           available: comma-separated "local" (managed
+                           llama.cpp) or NAME|BASE_URL[|MODEL] for an
+                           OpenAI-compatible server. An empty value restores
+                           the local-only default. Example:
+                           'spark|http://dgx-spark:30000/v1|qwen38,local'
   --show                   Print the current configuration without changing it
 `
 
@@ -125,6 +132,7 @@ func runConfigure(args []string, stdout, stderr io.Writer, deps dependencies) in
 	whisperModel := command.String("whisper-model", "", "whisper.cpp model file")
 	ffmpeg := command.String("ffmpeg", "", "ffmpeg executable")
 	curl := command.String("curl", "", "curl executable")
+	translatorEndpoints := command.String("translator-endpoints", "", "ordered translation routes")
 	show := command.Bool("show", false, "print current configuration")
 	if err := command.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -192,6 +200,14 @@ func runConfigure(args []string, stdout, stderr io.Writer, deps dependencies) in
 			return 1
 		}
 		config.TranslatorModel = *translatorModel
+	}
+	if visited["translator-endpoints"] {
+		endpoints, parseErr := runtimeconfig.ParseTranslatorEndpoints(*translatorEndpoints)
+		if parseErr != nil {
+			fmt.Fprintf(stderr, "mytube configure: --translator-endpoints: %v\n", parseErr)
+			return 1
+		}
+		config.TranslatorEndpoints = endpoints
 	}
 
 	discoverExecutable := func(destination *string, commandName string) {
@@ -348,6 +364,7 @@ func printRuntimeConfig(output io.Writer, path string, config runtimeconfig.Conf
 		{"WHISPER_MODEL", config.WhisperModel},
 		{"FFMPEG", config.FFmpeg},
 		{"CURL", config.Curl},
+		{"TRANSLATOR_ENDPOINTS", runtimeconfig.FormatTranslatorEndpoints(config.TranslatorEndpoints)},
 	} {
 		shown := value.path
 		if shown == "" {

@@ -69,7 +69,7 @@ test("bulk translation posts eligible IDs, reports API categories, and refreshes
   assert.match(app, /onTranslationUpdate:\s*refreshTranslationState/);
   assert.match(app, /onTranslationIdle:\s*refreshTranslationState/);
   assert.match(app, /onTranslationError:\s*\(payload\) => \{\s*setPageNotice\(\{ message: payload\.message \|\| "Translation failed\.", tone: "error" \}\);\s*\}/s);
-  assert.match(app, /onTranslationRuntime:\s*\(payload\) => \{[\s\S]*payload\.action === "reused" \? "Reusing" : "Started"[\s\S]*setPageNotice/s);
+  assert.match(app, /onTranslationRuntime:\s*\(payload\) => \{[\s\S]*payload\.action === "reused"\s*\? "Reusing"\s*: payload\.action === "remote" \? "Using" : "Started"[\s\S]*setPageNotice/s);
   assert.match(app, /\{pageNotice\.message && <div className=\{`pageNotice \$\{pageNotice\.tone\}`\}/);
 });
 

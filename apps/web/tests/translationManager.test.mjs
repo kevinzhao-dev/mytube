@@ -1484,6 +1484,70 @@ test("runner endpoint JSONL publishes the selected runtime without leaking candi
   }]);
 });
 
+test("runner route JSONL publishes a remote route and rejects unsafe endpoint events", async () => {
+  const events = [];
+  const children = [];
+  const manager = createTranslationManager(managerOptions({
+    initialSnapshot: { jobs: [queuedJob("/library/queued.mp4")] },
+    eventBroker: { publish: (type, payload) => events.push({ type, payload }) },
+    spawnFn: () => {
+      const child = fakeChild();
+      children.push(child);
+      return child;
+    }
+  }));
+
+  await manager.reconcile();
+  children[0].stdout.write(
+    "{\"type\":\"route-rejected\",\"route\":\"gpu\","
+      + "\"category\":\"transport_unavailable\"}\n"
+      + "{\"type\":\"endpoint\",\"action\":\"remote\",\"model\":\"qwen38\","
+      + "\"baseUrl\":\"http://dgx-spark:30000/v1\"}\n"
+  );
+  await flushEvents();
+  assert.deepEqual(events.filter(({ type }) => type === "translation:runtime"), [{
+    type: "translation:runtime",
+    payload: { action: "remote", model: "qwen38", baseUrl: "http://dgx-spark:30000/v1" }
+  }]);
+
+  for (const [name, line, error] of [
+    [
+      "managed endpoint off loopback",
+      "{\"type\":\"endpoint\",\"action\":\"reused\",\"model\":\"m\","
+        + "\"baseUrl\":\"http://dgx-spark:30000/v1\"}\n",
+      /loopback/
+    ],
+    [
+      "remote endpoint with credentials",
+      "{\"type\":\"endpoint\",\"action\":\"remote\",\"model\":\"m\","
+        + "\"baseUrl\":\"http://user:secret@dgx-spark:30000/v1\"}\n",
+      /without credentials/
+    ],
+    [
+      "route with unsupported category",
+      "{\"type\":\"route-rejected\",\"route\":\"gpu\",\"category\":\"startup_failed\"}\n",
+      /route event category/
+    ]
+  ]) {
+    const rejectedEvents = [];
+    const child = fakeChild();
+    const rejecting = createTranslationManager(managerOptions({
+      initialSnapshot: { jobs: [queuedJob("/library/rejected.mp4")] },
+      eventBroker: { publish: (type, payload) => rejectedEvents.push({ type, payload }) },
+      spawnFn: () => child
+    }));
+    await rejecting.reconcile();
+    child.stdout.write(line);
+    await flushEvents();
+    const errors = rejectedEvents.filter(({ type }) => type === "translation:error");
+    assert.equal(errors.length, 1, name);
+    assert.match(errors[0].payload.message, error, name);
+    assert.equal(rejectedEvents.some(({ type }) => type === "translation:runtime"), false, name);
+    child.emit("exit", 0, null);
+    await flushEvents();
+  }
+});
+
 test("runner structured error wins over status and bounded stderr fallback", async () => {
   const events = [];
   const child = fakeChild();

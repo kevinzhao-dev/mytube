@@ -523,7 +523,9 @@ export function App() {
         setPageNotice({ message: payload.message || "Translation failed.", tone: "error" });
       },
       onTranslationRuntime: (payload) => {
-        const action = payload.action === "reused" ? "Reusing" : "Started";
+        const action = payload.action === "reused"
+          ? "Reusing"
+          : payload.action === "remote" ? "Using" : "Started";
         const endpoint = typeof payload.baseUrl === "string"
           ? payload.baseUrl.replace(/^https?:\/\//, "").replace(/\/v1$/, "")
           : "local endpoint";

@@ -187,6 +187,19 @@ silently truncating active jobs—if the relevant snapshot exceeds 10,000 jobs o
 a cursor/page is invalid. Every page is also checked against the executable's
 complete whole-job/task schema before it can replace cached busy-path state.
 
+To translate on another machine first and fall back to local llama.cpp,
+configure ordered endpoint routes. Each remote route is an OpenAI-compatible
+base URL plus the model id its `/models` response lists; `local` is the managed
+llama.cpp broker:
+
+```sh
+mytube configure --translator-endpoints 'spark|http://dgx-spark:30000/v1|qwen38,local'
+```
+
+The queue tries each route in order when a drain starts and reports the chosen
+endpoint in the Browser. Pass an empty value to restore the local-only default.
+See `components/translator/README.md` for the route format.
+
 The Browser has no translation settings page. Use `mytube configure` for
 persistent local settings; `mytube browse` reads that file before it launches
 the Browser backend. The same environment variables remain available as
@@ -200,6 +213,7 @@ per-process overrides and take precedence over the saved values:
 | `LLAMA_SERVER`, `LLAMA_MODEL` | llama.cpp server executable and GGUF paths; configured automatically by `mytube model install` |
 | `LLAMA_HOST`, `LLAMA_PORT` | Local host and preferred port; managed Web work falls through ports 18080–18089 |
 | `TRANSLATOR_MODEL` | Model name sent to the translation endpoint |
+| `TRANSLATOR_ENDPOINTS` | Ordered translation routes, for example `spark\|http://dgx-spark:30000/v1\|qwen38,local`; defaults to `local` |
 | `LLAMA_CONTEXT`, `LLAMA_N_GPU_LAYERS` | llama.cpp context and GPU-layer settings |
 | `VIDEO_TRANSLATOR_CURL_CONNECT_TIMEOUT_SECONDS`, `VIDEO_TRANSLATOR_CURL_MAX_TIME_SECONDS` | llama.cpp health connection and request deadlines |
 | `VIDEO_TRANSLATOR_LLAMA_READY_TIMEOUT_SECONDS` | Strict overall llama.cpp readiness wall deadline, including every health probe |

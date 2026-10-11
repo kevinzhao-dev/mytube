@@ -1930,39 +1930,60 @@ void test_legacy_endpoint_policy_inference_is_narrow() {
            "policy-less stage jobs should remain pinned in human status");
 }
 
-void test_managed_model_mismatch_fails_before_pipeline_work() {
+void test_managed_queue_worker_uses_runtime_route_model() {
     const fs::path dir = make_case_dir();
-    const fs::path input = dir / "mismatch.mp4";
+    const fs::path input = dir / "routed.mp4";
     const fs::path workspace_root = dir / "translate-output";
     const fs::path fake_ffmpeg = dir / "fake-ffmpeg";
-    const fs::path ffmpeg_count = dir / "ffmpeg-count";
+    const fs::path fake_whisper = dir / "fake-whisper";
+    const fs::path fake_curl = dir / "fake-curl";
+    const fs::path fake_model = dir / "model.bin";
+    const fs::path curl_log = dir / "curl-log.txt";
     write_file(input, "fake mp4 bytes");
-    write_counting_ffmpeg_script(fake_ffmpeg, ffmpeg_count);
+    write_file(fake_model, "fake model");
+    write_success_ffmpeg_script(fake_ffmpeg);
+    write_success_whisper_script(fake_whisper);
+    {
+        std::ofstream out(fake_curl, std::ios::binary);
+        out << "#!/bin/sh\n"
+            << "for arg in \"$@\"; do\n"
+            << "  printf '%s\\n' \"$arg\" >> '" << curl_log.string() << "'\n"
+            << "  case \"$arg\" in @*) cat \"${arg#@}\" >> '" << curl_log.string()
+            << "' ;; esac\n"
+            << "done\n"
+            << "printf '{\"choices\":[{\"message\":{\"content\":\"你好\"}}]}'\n";
+    }
+    fs::permissions(fake_curl, fs::perms::owner_exec | fs::perms::owner_read |
+                                   fs::perms::owner_write);
 
     const vt::ProcessResult submit = run_video_translator({
-        "queue-submit", "--fixture", "--workspace-root", workspace_root.string(),
+        "queue-submit", "--workspace-root", workspace_root.string(),
         "--queue-mode", "whole", "--ffmpeg", fake_ffmpeg.string(),
-        "--translator", "llamacpp", "--translator-model", "queued-model",
+        "--whisper-cli", fake_whisper.string(), "--whisper-model", fake_model.string(),
+        "--curl", fake_curl.string(), "--translator", "llamacpp",
+        "--translator-model", "queued-model",
         "--translator-base-url", "http://127.0.0.1:18080/v1",
         "--translator-endpoint-policy", "managed", input.string(),
     });
     expect(submit.exit_code == 0,
-           "model mismatch fixture should submit: " + submit.stderr_text);
+           "routed queue submit should succeed: " + submit.stderr_text);
 
     const vt::ProcessResult worker = run_video_translator({
         "queue-worker", "--workspace-root", workspace_root.string(),
-        "--worker-id", "mismatch-worker", "--stages", "whole", "--once",
-        "--max-attempts", "1", "--managed-translator-base-url",
-        "http://127.0.0.1:18081/v1", "--managed-translator-model", "runtime-model",
+        "--worker-id", "routed-worker", "--stages", "whole", "--once",
+        "--managed-translator-base-url", "http://spark.test:30000/v1",
+        "--managed-translator-model", "runtime-model",
     });
-    expect(worker.exit_code != 0,
-           "managed model mismatch should fail the queue attempt");
-    expect(worker.stderr_text.find(
-               "managed translator model mismatch: queued queued-model runtime runtime-model") !=
+    expect(worker.exit_code == 0,
+           "managed queue worker should accept the routed model: " + worker.stderr_text);
+    const std::string curl_log_text = read_file(curl_log);
+    expect(curl_log_text.find("http://spark.test:30000/v1/chat/completions") !=
                std::string::npos,
-           "managed model mismatch should report the queued and runtime models");
-    expect(!fs::exists(ffmpeg_count),
-           "managed model mismatch must fail before ffmpeg or later pipeline work");
+           "managed queue job must call the runtime-selected route");
+    expect(curl_log_text.find("\"model\":\"runtime-model\"") != std::string::npos,
+           "managed queue job must request the runtime-selected route model");
+    expect(curl_log_text.find("queued-model") == std::string::npos,
+           "managed queue job must not request its queued model from another route");
 }
 
 void test_whole_worker_renews_lease_during_pipeline() {
@@ -2928,7 +2949,7 @@ int main() {
         test_managed_queue_worker_uses_runtime_endpoint_and_reports_policy();
         test_pinned_queue_worker_ignores_managed_runtime_endpoint();
         test_legacy_endpoint_policy_inference_is_narrow();
-        test_managed_model_mismatch_fails_before_pipeline_work();
+        test_managed_queue_worker_uses_runtime_route_model();
         test_whole_worker_renews_lease_during_pipeline();
         test_whole_worker_spawns_repeatedly_while_lease_renewal_thread_is_active();
         test_bulk_publication_does_not_hold_queue_writer_lock();

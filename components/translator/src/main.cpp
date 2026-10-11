@@ -381,13 +381,10 @@ void apply_managed_endpoint_override(
         !parsed.managed_translator_base_url.has_value()) {
         return;
     }
-    if (options.translator_endpoint.model != *parsed.managed_translator_model) {
-        throw std::invalid_argument(
-            "managed translator model mismatch: queued " +
-            options.translator_endpoint.model + " runtime " +
-            *parsed.managed_translator_model);
-    }
+    // Managed jobs follow the runtime-selected route, which may serve the
+    // translation under a different model name than the one queued.
     options.translator_endpoint.base_url = *parsed.managed_translator_base_url;
+    options.translator_endpoint.model = *parsed.managed_translator_model;
 }
 
 vt::RunOptions options_for_queue_job(const vt::CliParseResult& parsed,

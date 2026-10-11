@@ -17,6 +17,11 @@ const RUNNER_CANDIDATE_CATEGORIES = new Set([
   "transport_unavailable",
   "startup_failed"
 ]);
+const RUNNER_ROUTE_CATEGORIES = new Set([
+  "incompatible_http",
+  "transport_unavailable"
+]);
+const RUNNER_ENDPOINT_ACTIONS = new Set(["reused", "started", "remote"]);
 const CONTAINMENT_CATEGORIES = new Set([
   "input_outside_library",
   "input_changed",
@@ -207,6 +212,24 @@ function requireExactRunnerFields(event, expected) {
   }
 }
 
+function validateRemoteRouteBaseUrl(value) {
+  let parsed;
+  try {
+    parsed = new URL(value);
+  } catch {
+    throw new Error("runner endpoint event baseUrl must be an absolute URL");
+  }
+  if (
+    !["http:", "https:"].includes(parsed.protocol)
+    || parsed.username !== ""
+    || parsed.password !== ""
+    || parsed.search !== ""
+    || parsed.hash !== ""
+  ) {
+    throw new Error("runner endpoint event baseUrl must identify an HTTP(S) endpoint without credentials");
+  }
+}
+
 function validateManagedRuntimeBaseUrl(value) {
   let parsed;
   try {
@@ -235,12 +258,27 @@ function validateRunnerEvent(event) {
   const type = requireRunnerString(event, "type", 64);
   if (type === "endpoint") {
     requireExactRunnerFields(event, ["type", "action", "model", "baseUrl"]);
-    if (event.action !== "reused" && event.action !== "started") {
+    if (!RUNNER_ENDPOINT_ACTIONS.has(event.action)) {
       throw new Error("runner endpoint event action is unsupported");
     }
     requireRunnerString(event, "model", 256);
     const baseUrl = requireRunnerString(event, "baseUrl", 2_048);
-    validateManagedRuntimeBaseUrl(baseUrl);
+    if (event.action === "remote") {
+      validateRemoteRouteBaseUrl(baseUrl);
+    } else {
+      validateManagedRuntimeBaseUrl(baseUrl);
+    }
+    return event;
+  }
+  if (type === "route-rejected") {
+    requireExactRunnerFields(event, ["type", "route", "category"]);
+    const route = requireRunnerString(event, "route", 64);
+    if (!/^[A-Za-z0-9._-]+$/.test(route)) {
+      throw new Error("runner route event name is invalid");
+    }
+    if (!RUNNER_ROUTE_CATEGORIES.has(event.category)) {
+      throw new Error("runner route event category is unsupported");
+    }
     return event;
   }
   if (type === "candidate-rejected") {

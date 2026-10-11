@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -113,6 +114,7 @@ func TestRunConfigurePersistsExplicitPortablePaths(t *testing.T) {
 		"--llama-server", llamaServer,
 		"--llama-model", llamaModel,
 		"--translator-model", "custom-local",
+		"--translator-endpoints", "spark|http://dgx-spark:30000/v1|qwen38,local",
 	}, stdout, stderr, dependencies{
 		WorkingDirectory: func() (string, error) { return root, nil },
 		RuntimePaths: func() (runtimeconfig.Paths, error) {
@@ -130,7 +132,14 @@ func TestRunConfigurePersistsExplicitPortablePaths(t *testing.T) {
 	if config.LlamaServer != llamaServer || config.LlamaModel != llamaModel || config.TranslatorModel != "custom-local" {
 		t.Fatalf("saved config = %#v", config)
 	}
-	if got := stdout.String(); !strings.Contains(got, configPath) || !strings.Contains(got, "custom-local") {
+	if want := []runtimeconfig.TranslatorEndpoint{
+		{Name: "spark", BaseURL: "http://dgx-spark:30000/v1", Model: "qwen38"},
+		{Name: runtimeconfig.LocalEndpointName},
+	}; !reflect.DeepEqual(config.TranslatorEndpoints, want) {
+		t.Fatalf("saved endpoints = %#v, want %#v", config.TranslatorEndpoints, want)
+	}
+	if got := stdout.String(); !strings.Contains(got, configPath) || !strings.Contains(got, "custom-local") ||
+		!strings.Contains(got, "TRANSLATOR_ENDPOINTS=spark|http://dgx-spark:30000/v1|qwen38,local") {
 		t.Fatalf("stdout = %q", got)
 	}
 }

@@ -602,6 +602,194 @@ void test_queue_drain_broker_reuses_a_later_compatible_endpoint() {
            "queue worker must receive the broker-selected model contract");
 }
 
+vt::ProcessResult run_queue_drain_with_routes(const FakeRuntime& runtime,
+                                              const std::string& routes,
+                                              const std::string& worker_id) {
+    std::vector<std::string> args = mode_runtime_args("queue-drain", runtime);
+    const auto port = std::find(args.begin(), args.end(), "--port");
+    *std::next(port) = "18080";
+    args.insert(args.end(), {"--worker-id", worker_id, "--json-events"});
+    return run_script_vector_with_environment_and_deadline(
+        args, {"TRANSLATOR_ENDPOINTS=" + routes}, std::chrono::seconds(30));
+}
+
+void test_queue_drain_prefers_an_available_remote_route() {
+    const fs::path dir = make_case_dir();
+    FakeRuntime runtime = make_fake_runtime(dir);
+    const fs::path tool_log = dir / "tools.log";
+    write_executable(
+        runtime.curl,
+        "#!/bin/sh\n"
+        "printf 'curl|%s\\n' \"$*\" >> '" + tool_log.string() + "'\n"
+        "case \"$*\" in\n"
+        "  *'spark.test:30000/v1/models'*) "
+            "printf '{\"data\":[{\"id\": \"qwen38\"}]}\\n'; exit 0 ;;\n"
+        "esac\n"
+        "exit 7\n");
+    write_executable(
+        runtime.llama_server,
+        "#!/bin/sh\n"
+        "printf 'unexpected-llama-start|%s\\n' \"$*\" >> '" + tool_log.string() + "'\n"
+        "exit 19\n");
+    write_executable(
+        runtime.video_translator,
+        "#!/bin/sh\n"
+        "printf 'video-translator|%s\\n' \"$*\" >> '" + tool_log.string() + "'\n"
+        "exit 0\n");
+
+    const vt::ProcessResult result = run_queue_drain_with_routes(
+        runtime, "spark|http://spark.test:30000/v1/|qwen38,local", "web-route-remote");
+
+    expect(result.exit_code == 0,
+           "queue drain should use the remote route: " + result.stderr_text);
+    expect_valid_json_lines(result.stdout_text, "remote route stdout");
+    expect(result.stdout_text.find(
+               "{\"type\":\"endpoint\",\"action\":\"remote\",\"model\":\"qwen38\","
+               "\"baseUrl\":\"http://spark.test:30000/v1\"}") != std::string::npos,
+           "queue drain should report the selected remote route");
+    const std::string log = read_file(tool_log);
+    expect(log.find(":18080/") == std::string::npos,
+           "a reachable higher-priority route must not probe the local broker");
+    expect(log.find("unexpected-llama-start|") == std::string::npos,
+           "a reachable remote route must not start llama.cpp");
+    expect(log.find("--managed-translator-base-url http://spark.test:30000/v1 "
+                    "--managed-translator-model qwen38") != std::string::npos,
+           "queue worker must receive the remote route endpoint and model");
+}
+
+void test_queue_drain_falls_back_to_local_when_remote_is_unreachable() {
+    const fs::path dir = make_case_dir();
+    FakeRuntime runtime = make_fake_runtime(dir);
+    const fs::path tool_log = dir / "tools.log";
+    write_executable(
+        runtime.curl,
+        "#!/bin/sh\n"
+        "case \"$*\" in\n"
+        "  *':18080/health'*) printf '{\"status\":true}\\n'; exit 0 ;;\n"
+        "  *':18080/v1/models'*) printf '{\"data\":[{\"id\":\"qwen3.8-27b-local\"}]}\\n'; exit 0 ;;\n"
+        "  *'gpu.test:8000/v1/models'*) printf '{\"data\":[{\"id\":\"other\"}]}\\n'; exit 0 ;;\n"
+        "esac\n"
+        "exit 7\n");
+    write_executable(
+        runtime.video_translator,
+        "#!/bin/sh\n"
+        "printf 'video-translator|%s\\n' \"$*\" >> '" + tool_log.string() + "'\n"
+        "exit 0\n");
+
+    const vt::ProcessResult result = run_queue_drain_with_routes(
+        runtime,
+        "spark|http://spark.test:30000/v1|qwen38,gpu|https://gpu.test:8000/v1,local",
+        "web-route-fallback");
+
+    expect(result.exit_code == 0,
+           "queue drain should fall back to local: " + result.stderr_text);
+    expect_valid_json_lines(result.stdout_text, "fallback route stdout");
+    expect(result.stdout_text.find(
+               "{\"type\":\"route-rejected\",\"route\":\"spark\","
+               "\"category\":\"transport_unavailable\"}") != std::string::npos,
+           "queue drain should report the unreachable remote route");
+    expect(result.stdout_text.find(
+               "{\"type\":\"route-rejected\",\"route\":\"gpu\","
+               "\"category\":\"incompatible_http\"}") != std::string::npos,
+           "queue drain should reject a remote route that lacks the model");
+    expect(result.stdout_text.find(
+               "{\"type\":\"endpoint\",\"action\":\"reused\","
+               "\"model\":\"qwen3.8-27b-local\","
+               "\"baseUrl\":\"http://127.0.0.1:18080/v1\"}") != std::string::npos,
+           "queue drain should reuse the local endpoint after remote routes fail");
+    expect(read_file(tool_log).find(
+               "--managed-translator-base-url http://127.0.0.1:18080/v1 "
+               "--managed-translator-model qwen3.8-27b-local") != std::string::npos,
+           "queue worker must receive the local route endpoint and model");
+}
+
+void test_queue_drain_reports_exhausted_routes() {
+    const fs::path dir = make_case_dir();
+    FakeRuntime runtime = make_fake_runtime(dir);
+    const fs::path tool_log = dir / "tools.log";
+    write_executable(runtime.curl, "#!/bin/sh\nexit 7\n");
+    write_executable(
+        runtime.video_translator,
+        "#!/bin/sh\n"
+        "printf 'video-translator|%s\\n' \"$*\" >> '" + tool_log.string() + "'\n"
+        "exit 0\n");
+
+    const vt::ProcessResult result = run_queue_drain_with_routes(
+        runtime, "spark|http://spark.test:30000/v1|qwen38", "web-route-exhausted");
+
+    expect(result.exit_code != 0, "queue drain should fail when every route is unavailable");
+    expect_valid_json_lines(result.stdout_text, "exhausted route stdout");
+    expect(result.stdout_text.find(
+               "{\"type\":\"error\",\"category\":\"endpoint_routes_exhausted\","
+               "\"message\":\"No translator endpoint route is available (tried: spark)\"}") !=
+               std::string::npos,
+           "queue drain should report the exhausted route list");
+    expect(!fs::exists(tool_log) ||
+               read_file(tool_log).find("video-translator|queue-worker") == std::string::npos,
+           "queue drain must not start a worker without an endpoint");
+}
+
+void test_queue_drain_never_starts_an_incomplete_local_fallback() {
+    const fs::path dir = make_case_dir();
+    FakeRuntime runtime = make_fake_runtime(dir);
+    const fs::path tool_log = dir / "tools.log";
+    fs::remove(runtime.llama_model);
+    write_executable(runtime.curl, "#!/bin/sh\nexit 7\n");
+    write_executable(
+        runtime.llama_server,
+        "#!/bin/sh\n"
+        "printf 'unexpected-llama-start|%s\\n' \"$*\" >> '" + tool_log.string() + "'\n"
+        "exit 19\n");
+
+    const vt::ProcessResult result = run_queue_drain_with_routes(
+        runtime, "spark|http://spark.test:30000/v1|qwen38,local", "web-route-incomplete");
+
+    expect(result.exit_code != 0,
+           "queue drain should fail when spark is down and local cannot start");
+    expect(result.stdout_text.find("\"category\":\"endpoint_routes_exhausted\"") !=
+               std::string::npos,
+           "queue drain should report exhausted routes: " + result.stdout_text);
+    expect(!fs::exists(tool_log),
+           "queue drain must not start llama.cpp without its configured model");
+}
+
+void test_preflight_skips_local_runtime_for_remote_only_routes() {
+    const fs::path dir = make_case_dir();
+    FakeRuntime runtime = make_fake_runtime(dir);
+    fs::remove(runtime.llama_model);
+    fs::remove(runtime.llama_server);
+
+    std::vector<std::string> preflight_args = mode_runtime_args("preflight", runtime);
+    preflight_args.push_back("--json");
+
+    const vt::ProcessResult remote_only = run_script_vector_with_environment_and_deadline(
+        preflight_args, {"TRANSLATOR_ENDPOINTS=spark|http://spark.test:30000/v1|qwen38"},
+        std::chrono::seconds(10));
+    expect(remote_only.exit_code == 0,
+           "remote-only routes should not require llama.cpp: " + remote_only.stdout_text);
+
+    const vt::ProcessResult local_fallback = run_script_vector_with_environment_and_deadline(
+        preflight_args, {"TRANSLATOR_ENDPOINTS=spark|http://spark.test:30000/v1,local"},
+        std::chrono::seconds(10));
+    expect(local_fallback.exit_code == 0,
+           "an incomplete local fallback route should not block preflight: " +
+               local_fallback.stdout_text);
+
+    const vt::ProcessResult local_only = run_script_vector_with_environment_and_deadline(
+        preflight_args, {"TRANSLATOR_ENDPOINTS=local"}, std::chrono::seconds(10));
+    expect(local_only.exit_code == 2 &&
+               local_only.stdout_text.find("\"name\":\"llama_model\"") != std::string::npos,
+           "a sole local route should still require the llama.cpp model");
+
+    const vt::ProcessResult invalid = run_script_vector_with_environment_and_deadline(
+        preflight_args, {"TRANSLATOR_ENDPOINTS=spark|ftp://spark.test/v1"},
+        std::chrono::seconds(10));
+    expect(invalid.exit_code == 2 &&
+               invalid.stdout_text.find("\"name\":\"translator_endpoints\"") !=
+                   std::string::npos,
+           "an invalid route should fail preflight: " + invalid.stdout_text);
+}
+
 void test_queue_drain_broker_starts_the_first_available_later_endpoint() {
     const fs::path dir = make_case_dir();
     FakeRuntime runtime = make_fake_runtime(dir);
@@ -2874,6 +3062,11 @@ int main() {
         test_preflight_json_escapes_every_shell_representable_c0_byte();
         test_queue_drain_starts_one_server_and_one_whole_stage_worker();
         test_queue_drain_broker_reuses_a_later_compatible_endpoint();
+        test_queue_drain_prefers_an_available_remote_route();
+        test_queue_drain_falls_back_to_local_when_remote_is_unreachable();
+        test_queue_drain_reports_exhausted_routes();
+        test_preflight_skips_local_runtime_for_remote_only_routes();
+        test_queue_drain_never_starts_an_incomplete_local_fallback();
         test_queue_drain_broker_starts_the_first_available_later_endpoint();
         test_queue_drain_broker_recovers_from_a_bind_race();
         test_queue_drain_broker_fails_before_worker_when_range_is_exhausted();

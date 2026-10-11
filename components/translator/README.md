@@ -152,9 +152,33 @@ available candidate and advances again if startup loses a bind race. You do not
 need to discover a port or prefix normal `mytube browse` use with
 `LLAMA_PORT=...`.
 
+### Endpoint routing
+
+`TRANSLATOR_ENDPOINTS` makes queue drain try an ordered list of translation
+routes and use the first available one. Entries are comma-separated: `local`
+is the managed llama.cpp broker described above, and `NAME|BASE_URL[|MODEL]`
+is any OpenAI-compatible server (llama.cpp, SGLang, vLLM, and so on). The
+default is `local`.
+
+```sh
+TRANSLATOR_ENDPOINTS='spark|http://dgx-spark:30000/v1|qwen38,local' \
+  ./scripts/run.sh queue-drain --worker-id web-worker-1 --plain
+```
+
+A remote route is selected only when `BASE_URL/models` answers within the
+health deadlines and lists `MODEL`, which defaults to `TRANSLATOR_MODEL`.
+Unreachable or incompatible routes are skipped, so the example uses the spark
+server when it is up and otherwise starts or reuses local llama.cpp. Routes are
+chosen once per drain, and managed jobs use the selected route's base URL and
+model. Preflight requires `LLAMA_SERVER` and `LLAMA_MODEL` only when `local` is the
+sole route. As a fallback, an incomplete local runtime can still reuse a running
+compatible llama.cpp server but never starts one, so a remote-first setup needs
+no local GGUF. ASR still runs locally and always requires `WHISPER_MODEL`. Persist routes
+with `mytube configure --translator-endpoints ROUTES`.
+
 When `--json-events` is supplied, queue drain reserves stdout for bounded JSONL
-events describing rejected candidates, the selected `reused` or `started`
-endpoint, or a terminal broker error. The Browser consumes these events and
+events describing rejected candidates and routes, the selected `reused`,
+`started`, or `remote` endpoint, or a terminal broker error. The Browser consumes these events and
 shows the chosen endpoint without parsing terminal text. If the runner starts
 llama.cpp itself, it keeps that one server for the entire drain and stops it
 when the worker finishes. Existing compatible servers and incompatible services
@@ -224,8 +248,8 @@ The Browser submits each eligible MP4 as a `whole` job:
   --translator-endpoint-policy managed /path/to/video.mp4
 ```
 
-Managed jobs retain their configured model but receive the broker-selected base
-URL when a worker runs them. Browser submissions use this policy. Direct CLI
+Managed jobs receive the broker-selected base URL and model when a worker runs
+them, so a job queued for the local model can run on a remote route. Browser submissions use this policy. Direct CLI
 runs and queue submissions default to `pinned`, so an explicitly configured
 custom or remote endpoint keeps its previous behavior. Existing strict
 `canonical-v1` whole jobs using llama.cpp on loopback ports 18080 through 18089

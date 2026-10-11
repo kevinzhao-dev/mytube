@@ -61,6 +61,11 @@ func TestSaveLoadAndApplyEnvironment(t *testing.T) {
 		WhisperModel:    "/data/whisper.bin",
 		FFmpeg:          "/opt/bin/ffmpeg",
 		Curl:            "/usr/bin/curl",
+		TranslatorEndpoints: []TranslatorEndpoint{
+			{Name: "spark", BaseURL: "http://dgx-spark:30000/v1", Model: "qwen38"},
+			{Name: "lab", BaseURL: "https://lab.example:8443/v1"},
+			{Name: LocalEndpointName},
+		},
 	}
 	if err := Save(path, config); err != nil {
 		t.Fatal(err)
@@ -77,7 +82,7 @@ func TestSaveLoadAndApplyEnvironment(t *testing.T) {
 		t.Fatal(err)
 	}
 	config.SchemaVersion = SchemaVersion
-	if loaded != config {
+	if !reflect.DeepEqual(loaded, config) {
 		t.Fatalf("Load() = %#v, want %#v", loaded, config)
 	}
 
@@ -92,6 +97,7 @@ func TestSaveLoadAndApplyEnvironment(t *testing.T) {
 		"WHISPER_MODEL=/data/whisper.bin",
 		"FFMPEG=/opt/bin/ffmpeg",
 		"CURL=/usr/bin/curl",
+		"TRANSLATOR_ENDPOINTS=spark|http://dgx-spark:30000/v1|qwen38,lab|https://lab.example:8443/v1,local",
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("ApplyEnvironment() = %#v, want %#v", got, want)
@@ -100,8 +106,14 @@ func TestSaveLoadAndApplyEnvironment(t *testing.T) {
 
 func TestLoadRejectsUnknownFieldsAndRelativePaths(t *testing.T) {
 	for name, document := range map[string]string{
-		"unknown":  `{"schemaVersion":1,"extra":true}`,
-		"relative": `{"schemaVersion":1,"llamaServer":"relative/server"}`,
+		"unknown":              `{"schemaVersion":1,"extra":true}`,
+		"relative":             `{"schemaVersion":1,"llamaServer":"relative/server"}`,
+		"endpoint without url": `{"schemaVersion":1,"translatorEndpoints":[{"name":"spark"}]}`,
+		"endpoint credentials": `{"schemaVersion":1,"translatorEndpoints":[{"name":"spark","baseUrl":"http://u:p@spark/v1"}]}`,
+		"endpoint scheme":      `{"schemaVersion":1,"translatorEndpoints":[{"name":"spark","baseUrl":"ftp://spark/v1"}]}`,
+		"local with url":       `{"schemaVersion":1,"translatorEndpoints":[{"name":"local","baseUrl":"http://spark/v1"}]}`,
+		"duplicate endpoint":   `{"schemaVersion":1,"translatorEndpoints":[{"name":"local"},{"name":"local"}]}`,
+		"endpoint model comma": `{"schemaVersion":1,"translatorEndpoints":[{"name":"s","baseUrl":"http://s/v1","model":"a,b"}]}`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "config.json")
@@ -112,5 +124,30 @@ func TestLoadRejectsUnknownFieldsAndRelativePaths(t *testing.T) {
 				t.Fatal("Load() succeeded, want error")
 			}
 		})
+	}
+}
+
+func TestParseTranslatorEndpointsRoundTripsRunnerFormat(t *testing.T) {
+	endpoints, err := ParseTranslatorEndpoints(" spark|http://dgx-spark:30000/v1/|qwen38 , local")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []TranslatorEndpoint{
+		{Name: "spark", BaseURL: "http://dgx-spark:30000/v1", Model: "qwen38"},
+		{Name: LocalEndpointName},
+	}
+	if !reflect.DeepEqual(endpoints, want) {
+		t.Fatalf("ParseTranslatorEndpoints() = %#v, want %#v", endpoints, want)
+	}
+	if got := FormatTranslatorEndpoints(endpoints); got != "spark|http://dgx-spark:30000/v1|qwen38,local" {
+		t.Fatalf("FormatTranslatorEndpoints() = %q", got)
+	}
+	if endpoints, err := ParseTranslatorEndpoints(""); err != nil || endpoints != nil {
+		t.Fatalf("ParseTranslatorEndpoints(\"\") = %#v, %v; want nil, nil", endpoints, err)
+	}
+	for _, invalid := range []string{"spark", "local|http://x/v1", "a|http://x/v1|m|extra", "a|http://x/v1?k=v", "bad name|http://x/v1"} {
+		if _, err := ParseTranslatorEndpoints(invalid); err == nil {
+			t.Fatalf("ParseTranslatorEndpoints(%q) succeeded, want error", invalid)
+		}
 	}
 }

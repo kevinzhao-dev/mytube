@@ -50,6 +50,7 @@ LLAMA_HOST="${LLAMA_HOST:-127.0.0.1}"
 LLAMA_PORT="${LLAMA_PORT:-18080}"
 TRANSLATOR_MODEL="${TRANSLATOR_MODEL:-qwen3.8-27b-local}"
 TRANSLATOR_ENDPOINT_POLICY="${TRANSLATOR_ENDPOINT_POLICY:-}"
+TRANSLATOR_ENDPOINTS="${TRANSLATOR_ENDPOINTS:-local}"
 LLAMA_CONTEXT="${LLAMA_CONTEXT:-4096}"
 LLAMA_N_GPU_LAYERS="${LLAMA_N_GPU_LAYERS:-all}"
 SHOW_PERFORMANCE_SCRIPT="${SHOW_PERFORMANCE_SCRIPT:-}"
@@ -99,6 +100,8 @@ DRAIN_WORKER_PGID=""
 DRAIN_WORKER_ID=""
 DRAIN_WORKER_LAUNCHED=0
 DRAIN_CLEANED=0
+DRAIN_ENDPOINT_ACTION=""
+DRAIN_ENDPOINT_BASE_URL=""
 JSON_EVENTS=0
 READINESS_PROBE_PID=""
 READINESS_PROBE_PGID=""
@@ -700,7 +703,11 @@ queue_drain_usage() {
 Usage:
   scripts/run.sh queue-drain --worker-id ID [options]
 
-Starts or reuses llama.cpp and runs exactly one draining whole-stage worker.
+Selects the first available translator endpoint route, then runs exactly one
+draining whole-stage worker. TRANSLATOR_ENDPOINTS is an ordered,
+comma-separated route list: "local" starts or reuses llama.cpp, and
+"NAME|BASE_URL[|MODEL]" uses an OpenAI-compatible endpoint whose /models
+response lists MODEL (default: --translator-model). Default: local
 
 Options:
   --worker-id ID               Required worker identifier used for lease cleanup.
@@ -782,6 +789,8 @@ check_preflight_file() {
 }
 
 collect_preflight_errors() {
+    local requires_local=1
+
     PREFLIGHT_ERROR_NAMES=()
     PREFLIGHT_ERROR_PATHS=()
     PREFLIGHT_ERROR_MESSAGES=()
@@ -789,9 +798,22 @@ collect_preflight_errors() {
     check_preflight_executable "ffmpeg" "${FFMPEG}"
     check_preflight_executable "curl" "${CURL}"
     check_preflight_executable "whisper_cli" "${WHISPER_CLI}"
-    check_preflight_executable "llama_server" "${LLAMA_SERVER}"
+    # The local llama.cpp runtime is required only when local is the sole
+    # route; as a fallback it merely cannot start a server when incomplete.
+    if ! endpoint_broker_load_routes "${TRANSLATOR_ENDPOINTS}" "${TRANSLATOR_MODEL}"; then
+        add_preflight_error "translator_endpoints" "${TRANSLATOR_ENDPOINTS}" \
+            "${ENDPOINT_ROUTES_ERROR}"
+    elif [ "${#ENDPOINT_ROUTE_NAMES[@]}" -gt 1 ] ||
+        ! endpoint_broker_routes_include_local; then
+        requires_local=0
+    fi
+    if [ "${requires_local}" -eq 1 ]; then
+        check_preflight_executable "llama_server" "${LLAMA_SERVER}"
+    fi
     check_preflight_file "whisper_model" "${WHISPER_MODEL}"
-    check_preflight_file "llama_model" "${LLAMA_MODEL}"
+    if [ "${requires_local}" -eq 1 ]; then
+        check_preflight_file "llama_model" "${LLAMA_MODEL}"
+    fi
 }
 
 print_preflight_json() {
@@ -1834,11 +1856,95 @@ handle_queue_drain_interrupt() {
     exit 130
 }
 
-run_queue_drain_mode() {
+# Probes the preferred port and the managed range, reusing a compatible
+# llama.cpp endpoint or starting an owned one on the first free candidate.
+# Sets DRAIN_ENDPOINT_BASE_URL only on success; callers must not invoke it as a
+# condition so that errexit still applies to server startup.
+select_local_drain_endpoint() {
+    local can_start="${START_SERVER}"
     local candidate_port
-    local endpoint_action=""
+    local probe_status
+    local preferred_port="${LLAMA_PORT}"
+    local selected=0
+
+    if [ "${can_start}" -eq 1 ] &&
+        { [ ! -x "${LLAMA_SERVER}" ] || [ ! -f "${LLAMA_MODEL}" ]; }; then
+        can_start=0
+        ui_warn "Local llama.cpp runtime is incomplete; only reusing a running server"
+    fi
+
+    while IFS= read -r candidate_port; do
+        LLAMA_PORT="${candidate_port}"
+        if endpoint_broker_probe "${LLAMA_HOST}" "${LLAMA_PORT}" "${TRANSLATOR_MODEL}"; then
+            DRAIN_ENDPOINT_ACTION="reused"
+            selected=1
+            ui_success "Using existing llama.cpp server at $(health_url)"
+            break
+        else
+            probe_status="$?"
+        fi
+
+        if [ "${probe_status}" -eq 10 ]; then
+            if [ "${JSON_EVENTS}" -eq 1 ]; then
+                endpoint_broker_emit_rejection \
+                    "${LLAMA_PORT}" "incompatible_http" >&3
+            fi
+            ui_warn "Skipping incompatible service at $(base_url)"
+            continue
+        fi
+
+        if [ "${can_start}" -ne 1 ]; then
+            if [ "${JSON_EVENTS}" -eq 1 ]; then
+                endpoint_broker_emit_rejection \
+                    "${LLAMA_PORT}" "transport_unavailable" >&3
+            fi
+            continue
+        fi
+
+        build_llama_command
+        SERVER_LOG="${WORKSPACE_ROOT}/_server-logs/llama-server-${LLAMA_PORT}.log"
+        ui_info "Starting llama.cpp server on port ${LLAMA_PORT}"
+        ui_kv "Log" "$(ui_path "${SERVER_LOG}")"
+        ui_command_if_verbose "Command" "${LLAMA_CMD[@]}"
+        start_owned_llama_server
+        if wait_for_server 1; then
+            DRAIN_ENDPOINT_ACTION="started"
+            selected=1
+            break
+        else
+            probe_status="$?"
+        fi
+
+        if [ "${JSON_EVENTS}" -eq 1 ]; then
+            endpoint_broker_emit_rejection "${LLAMA_PORT}" "startup_failed" >&3
+        fi
+        if ! cleanup_server; then
+            die "could not clean up failed llama.cpp candidate on port ${LLAMA_PORT}"
+        fi
+        SERVER_STARTED=0
+        SERVER_PID=""
+        SERVER_PGID=""
+        if [ "${probe_status}" -ne 2 ]; then
+            break
+        fi
+    done < <(endpoint_broker_candidate_ports "${preferred_port}")
+
+    if [ "${selected}" -eq 1 ]; then
+        DRAIN_ENDPOINT_BASE_URL="$(base_url)"
+    else
+        LLAMA_PORT="${preferred_port}"
+    fi
+}
+
+run_queue_drain_mode() {
     local endpoint_selected=0
     local probe_status
+    local route_category
+    local route_index
+    local route_model
+    local route_name
+    local route_tried=()
+    local route_url
     local status
     local worker_command=()
 
@@ -1958,73 +2064,60 @@ run_queue_drain_mode() {
     ui_kv "Workspace" "$(ui_path "${WORKSPACE_ROOT}")"
     ui_kv "Worker" "${DRAIN_WORKER_ID}"
     ui_section "Server"
-    while IFS= read -r candidate_port; do
-        LLAMA_PORT="${candidate_port}"
-        if endpoint_broker_probe "${LLAMA_HOST}" "${LLAMA_PORT}" "${TRANSLATOR_MODEL}"; then
-            endpoint_action="reused"
+    for route_index in "${!ENDPOINT_ROUTE_NAMES[@]}"; do
+        route_name="${ENDPOINT_ROUTE_NAMES[$route_index]}"
+        route_tried+=("${route_name}")
+        if [ "${route_name}" = "local" ]; then
+            select_local_drain_endpoint
+            if [ -n "${DRAIN_ENDPOINT_BASE_URL}" ]; then
+                endpoint_selected=1
+                break
+            fi
+            continue
+        fi
+
+        route_url="${ENDPOINT_ROUTE_URLS[$route_index]}"
+        route_model="${ENDPOINT_ROUTE_MODELS[$route_index]}"
+        if endpoint_broker_probe_remote "${route_url}" "${route_model}"; then
+            DRAIN_ENDPOINT_ACTION="remote"
+            DRAIN_ENDPOINT_BASE_URL="${route_url}"
+            TRANSLATOR_MODEL="${route_model}"
             endpoint_selected=1
-            ui_success "Using existing llama.cpp server at $(health_url)"
+            ui_success "Using ${route_name} endpoint at ${route_url} (${route_model})"
             break
         else
             probe_status="$?"
         fi
-
         if [ "${probe_status}" -eq 10 ]; then
-            if [ "${JSON_EVENTS}" -eq 1 ]; then
-                endpoint_broker_emit_rejection \
-                    "${LLAMA_PORT}" "incompatible_http" >&3
-            fi
-            ui_warn "Skipping incompatible service at $(base_url)"
-            continue
-        fi
-
-        if [ "${START_SERVER}" -ne 1 ]; then
-            if [ "${JSON_EVENTS}" -eq 1 ]; then
-                endpoint_broker_emit_rejection \
-                    "${LLAMA_PORT}" "transport_unavailable" >&3
-            fi
-            continue
-        fi
-
-        build_llama_command
-        SERVER_LOG="${WORKSPACE_ROOT}/_server-logs/llama-server-${LLAMA_PORT}.log"
-        ui_info "Starting llama.cpp server on port ${LLAMA_PORT}"
-        ui_kv "Log" "$(ui_path "${SERVER_LOG}")"
-        ui_command_if_verbose "Command" "${LLAMA_CMD[@]}"
-        start_owned_llama_server
-        if wait_for_server 1; then
-            endpoint_action="started"
-            endpoint_selected=1
-            break
+            route_category="incompatible_http"
+            ui_warn "Skipping ${route_name}: ${route_url} does not serve ${route_model}"
         else
-            probe_status="$?"
+            route_category="transport_unavailable"
+            ui_warn "Skipping ${route_name}: ${route_url} is unreachable"
         fi
-
         if [ "${JSON_EVENTS}" -eq 1 ]; then
-            endpoint_broker_emit_rejection "${LLAMA_PORT}" "startup_failed" >&3
+            endpoint_broker_emit_route_rejection "${route_name}" "${route_category}" >&3
         fi
-        if ! cleanup_server; then
-            die "could not clean up failed llama.cpp candidate on port ${LLAMA_PORT}"
-        fi
-        SERVER_STARTED=0
-        SERVER_PID=""
-        SERVER_PGID=""
-        if [ "${probe_status}" -ne 2 ]; then
-            break
-        fi
-    done < <(endpoint_broker_candidate_ports "${LLAMA_PORT}")
+    done
 
     if [ "${endpoint_selected}" -ne 1 ]; then
-        local exhausted_message="No compatible ${TRANSLATOR_MODEL} endpoint found on ${LLAMA_HOST} ports 18080..18089"
+        local exhausted_category="endpoint_routes_exhausted"
+        local exhausted_message
+        if [ "${#ENDPOINT_ROUTE_NAMES[@]}" -eq 1 ] && [ "${ENDPOINT_ROUTE_NAMES[0]}" = "local" ]; then
+            exhausted_category="endpoint_range_exhausted"
+            exhausted_message="No compatible ${TRANSLATOR_MODEL} endpoint found on ${LLAMA_HOST} ports 18080..18089"
+        else
+            exhausted_message="No translator endpoint route is available (tried: $(IFS=,; printf '%s' "${route_tried[*]}"))"
+        fi
         if [ "${JSON_EVENTS}" -eq 1 ]; then
-            endpoint_broker_emit_error "endpoint_range_exhausted" "${exhausted_message}" >&3
+            endpoint_broker_emit_error "${exhausted_category}" "${exhausted_message}" >&3
         fi
         die "${exhausted_message}"
     fi
 
     if [ "${JSON_EVENTS}" -eq 1 ]; then
         endpoint_broker_emit_endpoint \
-            "${endpoint_action}" "${TRANSLATOR_MODEL}" "$(base_url)" >&3
+            "${DRAIN_ENDPOINT_ACTION}" "${TRANSLATOR_MODEL}" "${DRAIN_ENDPOINT_BASE_URL}" >&3
     fi
     worker_command=(
         "${VIDEO_TRANSLATOR_BIN}" queue-worker
@@ -2032,7 +2125,7 @@ run_queue_drain_mode() {
         --worker-id "${DRAIN_WORKER_ID}"
         --drain
         --stages whole
-        --managed-translator-base-url "$(base_url)"
+        --managed-translator-base-url "${DRAIN_ENDPOINT_BASE_URL}"
         --managed-translator-model "${TRANSLATOR_MODEL}"
     )
 
