@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { readApiJson } from "./apiClient.js";
+import { ReviewView } from "./ReviewView.jsx";
+import { UNDO_DELETE_MS, isReadyToDecide, summarizeLibrary } from "./reviewModel.js";
 import { createLibraryEventSubscriber } from "./liveEvents.js";
 import { buildPlayRequestBody } from "./playbackRequest.js";
 import { buildChildFolderPath, buildMoveDestinations, selectVisibleVideos, toggleSelection, visibleSelectedIds } from "./selectionModel.js";
@@ -9,6 +11,7 @@ import { SORT_ORDERS, buildRecursiveSearchScope, filterFavoriteVideos, filterVis
 function readRoute() {
   const hash = window.location.hash || "#/";
   if (hash === "#/favorites") return { view: "favorites", dir: "." };
+  if (hash === "#/review") return { view: "review", dir: "." };
   if (!hash.startsWith("#/folder/")) return { view: "folder", dir: "." };
   const encoded = hash.slice("#/folder/".length);
   try {
@@ -26,6 +29,10 @@ function writeFavoritesHash() {
   window.location.hash = "#/favorites";
 }
 
+function writeReviewHash() {
+  window.location.hash = "#/review";
+}
+
 function readSortOrder() {
   try {
     const value = window.localStorage.getItem("video-browser-sort-order");
@@ -35,12 +42,39 @@ function readSortOrder() {
   }
 }
 
+function readBlurThumbnails() {
+  try {
+    return window.localStorage.getItem("video-browser-blur-thumbnails") === "true";
+  } catch {
+    return false;
+  }
+}
+
 function formatTime(value) {
   if (!value) return "Unknown time";
-  return new Intl.DateTimeFormat(undefined, {
+  return new Intl.DateTimeFormat("en", {
     dateStyle: "medium",
     timeStyle: "short"
   }).format(new Date(value));
+}
+
+const RELATIVE_TIME_UNITS = [
+  ["year", 365 * 24 * 3600],
+  ["month", 30 * 24 * 3600],
+  ["week", 7 * 24 * 3600],
+  ["day", 24 * 3600],
+  ["hour", 3600],
+  ["minute", 60]
+];
+
+export function formatRelativeTime(value, now = Date.now()) {
+  if (!value) return "Unknown time";
+  const seconds = (new Date(value).getTime() - now) / 1000;
+  if (!Number.isFinite(seconds)) return "Unknown time";
+  if (Math.abs(seconds) < 60) return "just now";
+  const formatter = new Intl.RelativeTimeFormat("en", { numeric: "auto" });
+  const [unit, unitSeconds] = RELATIVE_TIME_UNITS.find(([, size]) => Math.abs(seconds) >= size);
+  return formatter.format(Math.round(seconds / unitSeconds), unit);
 }
 
 function formatDuration(seconds) {
@@ -56,9 +90,13 @@ function formatDuration(seconds) {
 }
 
 function formatPlayMeta(video) {
-  if (!video.playCount) return "Not played yet";
+  if (!video.playCount) return "Unwatched";
   const playLabel = video.playCount === 1 ? "1 play" : `${video.playCount} plays`;
-  return video.lastPlayedAt ? `${playLabel} · Last ${formatTime(video.lastPlayedAt)}` : playLabel;
+  return video.lastPlayedAt ? `${playLabel} · watched ${formatRelativeTime(video.lastPlayedAt)}` : playLabel;
+}
+
+function formatFolderLabel(dir) {
+  return !dir || dir === "." ? "Root" : dir;
 }
 
 function buildBreadcrumbs(currentDir) {
@@ -93,31 +131,35 @@ function FolderTile({
         <span className="folderIcon" aria-hidden="true" />
         <span className="folderName" title={folder.displayName}>{folder.displayName}</span>
         <span className="folderMeta">
-          {folder.childFolderCount} folders · {folder.childVideoCount} videos
+          {folder.childFolderCount ? `${folder.childFolderCount} folders · ` : ""}{folder.childVideoCount} videos
         </span>
       </button>
       <div className="folderTileFooter">
-        <button
-          className="renameButton folderRenameButton"
-          type="button"
+        <CardActionMenu
+          label={`More actions for folder ${folder.displayName}`}
           disabled={busy}
-          aria-label={`Rename folder ${folder.displayName}`}
-          title="Rename"
-          onClick={() => onRenameFolder(folder)}
-        >
-          <span>{renaming ? "Renaming..." : "Rename"}</span>
-        </button>
-        <button
-          className="removeButton folderRemoveButton"
-          type="button"
-          disabled={busy}
-          aria-label={`Move folder ${folder.displayName} to Trash`}
-          title="Move to Trash"
-          onClick={() => onRemoveFolder(folder)}
-        >
-          <TrashGlyph />
-          <span>{removing ? "Removing..." : "Remove"}</span>
-        </button>
+          items={[
+            {
+              key: "rename",
+              className: "renameButton folderRenameButton",
+              label: renaming ? "Renaming..." : "Rename",
+              ariaLabel: `Rename folder ${folder.displayName}`,
+              title: "Rename",
+              disabled: busy,
+              onSelect: () => onRenameFolder(folder)
+            },
+            {
+              key: "remove",
+              className: "removeButton folderRemoveButton",
+              label: removing ? "Removing..." : "Move to Trash",
+              ariaLabel: `Move folder ${folder.displayName} to Trash`,
+              title: "Move to Trash",
+              disabled: busy,
+              danger: true,
+              onSelect: () => onRemoveFolder(folder)
+            }
+          ]}
+        />
       </div>
       {removing && <span className="folderStatus">Moving to Trash...</span>}
       {renaming && <span className="folderStatus">Renaming...</span>}
@@ -176,7 +218,71 @@ function PrimarySnapshot({ video, previewing, reducedMotion }) {
           }}
         />
       )}
+      {video.translationStatus === "translated" && <span className="subtitleBadge">SUB</span>}
       {duration && <span className="durationBadge">{duration}</span>}
+    </div>
+  );
+}
+
+export function CardActionMenu({ label, disabled, busyLabel, items }) {
+  const [open, setOpen] = useState(false);
+  const rootRef = useRef(null);
+
+  useEffect(() => {
+    if (!open) return undefined;
+    const onPointerDown = (event) => {
+      if (!rootRef.current?.contains(event.target)) setOpen(false);
+    };
+    const onKeyDown = (event) => {
+      if (event.key === "Escape") setOpen(false);
+    };
+    document.addEventListener("pointerdown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [open]);
+
+  useEffect(() => {
+    if (disabled) setOpen(false);
+  }, [disabled]);
+
+  return (
+    <div className={open ? "cardMenu open" : "cardMenu"} ref={rootRef}>
+      <button
+        className="cardMenuButton"
+        type="button"
+        aria-label={label}
+        aria-haspopup="menu"
+        aria-expanded={open ? "true" : "false"}
+        title={busyLabel || "More actions"}
+        onClick={() => setOpen((current) => !current)}
+      >
+        <span className="moreGlyph" aria-hidden="true" />
+      </button>
+      {open && (
+        <div className="cardMenuList" role="menu">
+          {items.map((item) => (
+            <button
+              key={item.key}
+              className={item.danger ? `${item.className} danger` : item.className}
+              type="button"
+              role="menuitem"
+              disabled={item.disabled}
+              aria-label={item.ariaLabel}
+              title={item.title}
+              onClick={() => {
+                setOpen(false);
+                item.onSelect();
+              }}
+            >
+              {item.danger && <TrashGlyph />}
+              <span>{item.label}</span>
+            </button>
+          ))}
+        </div>
+      )}
     </div>
   );
 }
@@ -214,13 +320,18 @@ function VideoCard({
   onToggleFavorite,
   onMoveVideo,
   onRenameVideo,
+  onRetranslateVideo,
   onRemoveVideo,
-  reducedMotion
+  onToggleKeep,
+  reducedMotion,
+  showLocation
 }) {
   const [previewing, setPreviewing] = useState(false);
   const busy = removing || moving || renaming;
   const pathActionsDisabled = busy || translationBusy;
-  const tag = translationTag(video);
+  // Translated is the common case, so it is shown as a thumbnail badge; only exceptions get a text tag.
+  const tag = video.translationStatus === "translated" ? "" : translationTag(video);
+  const busyLabel = translationBusy ? "Wait for translation to finish before moving, renaming, or removing" : "";
 
   function startPreview() {
     setPreviewing(true);
@@ -256,15 +367,33 @@ function VideoCard({
       <button className="videoOpenButton" type="button" onClick={() => onPlay(video.id)}>
         <PrimarySnapshot video={video} previewing={previewing} reducedMotion={reducedMotion} />
         <span className="videoName" title={video.fileName}>{video.fileName}</span>
-        <span className="videoMeta">{formatTime(video.modifiedTime)} · {video.sizeLabel}</span>
-        {tag && <span className={`translationTag ${video.translationStatus}`}>{tag}</span>}
-        <span className="playMeta">{formatPlayMeta(video)}</span>
-        <span className="videoPath" title={video.relativePath}>{video.relativePath}</span>
+        <span className="videoMeta" title={`Modified ${formatTime(video.modifiedTime)}`}>
+          {video.sizeLabel} · {formatRelativeTime(video.modifiedTime)}
+        </span>
+        <span
+          className={video.playCount ? "playMeta" : "playMeta unwatched"}
+          title={video.lastPlayedAt ? `Last played ${formatTime(video.lastPlayedAt)}` : undefined}
+        >
+          {formatPlayMeta(video)}
+        </span>
+        {showLocation && (
+          <span className="videoPath" title={video.relativePath}>
+            <span className="folderMini" aria-hidden="true" />
+            {formatFolderLabel(video.parentDir)}
+          </span>
+        )}
+        {(tag || video.keptAt || isReadyToDecide(video)) && (
+          <span className="cardTags">
+            {video.keptAt && <span className="stageTag kept">Kept</span>}
+            {isReadyToDecide(video) && <span className="stageTag decide">Decide</span>}
+            {tag && <span className={`translationTag ${video.translationStatus}`}>{tag}</span>}
+          </span>
+        )}
         {launching && <span className="cardStatus">Launching...</span>}
         {removing && <span className="cardStatus">Moving to Trash...</span>}
         {moving && <span className="cardStatus">Moving...</span>}
         {renaming && <span className="cardStatus">Renaming...</span>}
-        {error && <span className="cardError">{error}</span>}
+        {(error || video.translationError) && <span className="cardError">{error || video.translationError}</span>}
       </button>
       <div className="videoActions">
         <button
@@ -277,39 +406,60 @@ function VideoCard({
           onClick={() => onToggleFavorite(video.id, !video.favorite)}
         >
           <FavoriteGlyph />
-          <span>{video.favorite ? "Saved" : "Save"}</span>
         </button>
-        <button
-          className="moveButton"
-          type="button"
-          disabled={pathActionsDisabled}
-          aria-label={`Move ${video.fileName}`}
-          title="Move"
-          onClick={() => onMoveVideo(video)}
-        >
-          <span>{moving ? "Moving..." : "Move"}</span>
-        </button>
-        <button
-          className="renameButton"
-          type="button"
-          disabled={pathActionsDisabled}
-          aria-label={`Rename ${video.fileName}`}
-          title="Rename"
-          onClick={() => onRenameVideo(video)}
-        >
-          <span>{renaming ? "Renaming..." : "Rename"}</span>
-        </button>
-        <button
-          className="removeButton"
-          type="button"
-          disabled={pathActionsDisabled}
-          aria-label={`Move ${video.fileName} to Trash`}
-          title="Move to Trash"
-          onClick={() => onRemoveVideo(video)}
-        >
-          <TrashGlyph />
-          <span>{removing ? "Removing..." : "Remove"}</span>
-        </button>
+        <CardActionMenu
+          label={`More actions for ${video.fileName}`}
+          disabled={busy}
+          busyLabel={busyLabel}
+          items={[
+            ...(video.translationEligible !== false && video.translationStatus !== "unsupported" ? [{
+              key: "retranslate",
+              className: "retranslateButton",
+              label: "Re-translate",
+              ariaLabel: `Re-translate ${video.fileName}`,
+              title: "Generate fresh subtitles and replace them after success",
+              disabled: pathActionsDisabled,
+              onSelect: () => onRetranslateVideo(video)
+            }] : []),
+            {
+              key: "keep",
+              className: "keepButton",
+              label: video.keptAt ? "Unkeep" : "Keep",
+              ariaLabel: video.keptAt ? `Stop keeping ${video.fileName}` : `Keep ${video.fileName}`,
+              title: video.keptAt ? "Return to the review queue" : "Mark as reviewed and kept",
+              disabled: busy,
+              onSelect: () => onToggleKeep(video, !video.keptAt)
+            },
+            {
+              key: "move",
+              className: "moveButton",
+              label: moving ? "Moving..." : "Move to...",
+              ariaLabel: `Move ${video.fileName}`,
+              title: busyLabel || "Move",
+              disabled: pathActionsDisabled,
+              onSelect: () => onMoveVideo(video)
+            },
+            {
+              key: "rename",
+              className: "renameButton",
+              label: renaming ? "Renaming..." : "Rename",
+              ariaLabel: `Rename ${video.fileName}`,
+              title: busyLabel || "Rename",
+              disabled: pathActionsDisabled,
+              onSelect: () => onRenameVideo(video)
+            },
+            {
+              key: "remove",
+              className: "removeButton",
+              label: removing ? "Removing..." : "Move to Trash",
+              ariaLabel: `Move ${video.fileName} to Trash`,
+              title: busyLabel || "Move to Trash",
+              disabled: pathActionsDisabled,
+              danger: true,
+              onSelect: () => onRemoveVideo(video)
+            }
+          ]}
+        />
       </div>
     </article>
   );
@@ -326,7 +476,7 @@ export function VideoSectionActions({
   const queuing = batchAction === "translate";
   return (
     <div className="sectionActions">
-      <span>{itemCount} items</span>
+      <span>{itemCount} videos</span>
       <button
         type="button"
         className="translateEligibleButton"
@@ -441,14 +591,48 @@ export function App() {
   const [folderErrors, setFolderErrors] = useState({});
   const [liveStatus, setLiveStatus] = useState({ label: "Connecting", tone: "muted" });
   const [sortOrder, setSortOrderState] = useState(readSortOrder);
-  const [mutePlayback, setMutePlayback] = useState(true);
+  const [mutePlayback, setMutePlayback] = useState(null);
+  const [audioOutput, setAudioOutput] = useState({ name: "Unknown output", defaultMute: true });
   const [recursiveView, setRecursiveView] = useState(false);
+  const [blurThumbnails, setBlurThumbnailsState] = useState(readBlurThumbnails);
+  const [translatorRuntime, setTranslatorRuntime] = useState(null);
+  const [pendingDeletes, setPendingDeletes] = useState([]);
+  const pendingDeleteTimersRef = useRef(new Map());
   const currentDir = route.dir;
   const isFavoritesView = route.view === "favorites";
-  const activeRecursive = !isFavoritesView && recursiveView;
+  const isReviewView = route.view === "review";
+  const activeRecursive = !isFavoritesView && !isReviewView && recursiveView;
   const currentDirRef = useRef(currentDir);
   const recursiveViewRef = useRef(activeRecursive);
   const reducedMotion = usePrefersReducedMotion();
+
+  useEffect(() => {
+    const controller = new AbortController();
+    let pending = false;
+    const refreshAudioOutput = async () => {
+      if (pending || document.visibilityState === "hidden") return;
+      pending = true;
+      try {
+        const response = await fetch("/api/audio-output", { signal: controller.signal });
+        const output = await readApiJson(response, "Audio output detection failed.");
+        if (!controller.signal.aborted) setAudioOutput(output);
+      } catch {
+        if (!controller.signal.aborted) setAudioOutput({ name: "Unknown output", defaultMute: true });
+      } finally {
+        pending = false;
+      }
+    };
+    void refreshAudioOutput();
+    const timer = window.setInterval(refreshAudioOutput, 5000);
+    window.addEventListener("focus", refreshAudioOutput);
+    document.addEventListener("visibilitychange", refreshAudioOutput);
+    return () => {
+      controller.abort();
+      window.clearInterval(timer);
+      window.removeEventListener("focus", refreshAudioOutput);
+      document.removeEventListener("visibilitychange", refreshAudioOutput);
+    };
+  }, []);
 
   useEffect(() => {
     const onHashChange = () => setRoute(readRoute());
@@ -464,6 +648,63 @@ export function App() {
       // Sorting still works for this session when localStorage is unavailable.
     }
   }
+
+  const setBlurThumbnails = useCallback((nextValue) => {
+    setBlurThumbnailsState(nextValue);
+    try {
+      window.localStorage.setItem("video-browser-blur-thumbnails", String(nextValue));
+    } catch {
+      // Blur still works for this session when localStorage is unavailable.
+    }
+  }, []);
+
+  useEffect(() => {
+    const onKeyDown = (event) => {
+      if (event.key !== "b" || event.metaKey || event.ctrlKey || event.altKey) return;
+      const target = event.target;
+      if (target instanceof HTMLElement && (target.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName))) return;
+      setBlurThumbnails(!blurThumbnails);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [blurThumbnails, setBlurThumbnails]);
+
+  useEffect(() => {
+    const flushPendingDeletes = () => {
+      for (const { video, timer } of pendingDeleteTimersRef.current.values()) {
+        window.clearTimeout(timer);
+        postTrashVideo(video.id, { keepalive: true }).catch(() => {});
+      }
+      pendingDeleteTimersRef.current.clear();
+    };
+    window.addEventListener("pagehide", flushPendingDeletes);
+    return () => window.removeEventListener("pagehide", flushPendingDeletes);
+  }, []);
+
+  const latestUndoableDelete = pendingDeletes.filter((entry) => !entry.committing).at(-1);
+
+  useEffect(() => {
+    if (!latestUndoableDelete) return undefined;
+    const onKeyDown = (event) => {
+      const undoChord = (event.metaKey || event.ctrlKey) && event.key === "z";
+      const undoKey = event.key === "u" && !event.metaKey && !event.ctrlKey && !event.altKey;
+      if (!undoChord && !undoKey) return;
+      const target = event.target;
+      if (target instanceof HTMLElement && (target.isContentEditable || ["INPUT", "TEXTAREA"].includes(target.tagName))) return;
+      event.preventDefault();
+      undoDelete(latestUndoableDelete.video.id);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [latestUndoableDelete]);
+
+  useEffect(() => {
+    if (!pageNotice.message || pageNotice.tone === "error" || pageNotice.tone === "warning") return undefined;
+    const timer = window.setTimeout(() => {
+      setPageNotice((current) => (current === pageNotice ? { message: "", tone: "info" } : current));
+    }, 6000);
+    return () => window.clearTimeout(timer);
+  }, [pageNotice]);
 
   useEffect(() => {
     currentDirRef.current = currentDir;
@@ -530,6 +771,7 @@ export function App() {
           ? payload.baseUrl.replace(/^https?:\/\//, "").replace(/\/v1$/, "")
           : "local endpoint";
         const model = typeof payload.model === "string" ? payload.model : "translator";
+        setTranslatorRuntime({ model, endpoint });
         setPageNotice({ message: `${action} ${model} at ${endpoint}`, tone: "info" });
       },
       onTranslationIdle: refreshTranslationState,
@@ -564,7 +806,8 @@ export function App() {
         headers: { "content-type": "application/json" },
         body: JSON.stringify(buildPlayRequestBody(id, { mute: mutePlayback, sortOrder, recursive: activeRecursive }))
       });
-      await readApiJson(response, "Playback failed.");
+      const result = await readApiJson(response, "Playback failed.");
+      if (result.audioOutput) setAudioOutput(result.audioOutput);
       await load(currentDirRef.current, { silent: true, recursive: recursiveViewRef.current });
     } catch (error) {
       setCardErrors((errors) => ({ ...errors, [id]: error.message }));
@@ -603,25 +846,76 @@ export function App() {
     }
   }
 
-  async function trashVideo(video) {
-    const confirmed = window.confirm(`Move "${video.fileName}" to Trash?`);
-    if (!confirmed) return;
-    const removing = `video:${video.id}`;
-    setRemovingKey(removing);
+  function patchVideoState(id, patch) {
+    setState((current) => {
+      if (!current) return current;
+      const updateVideo = (video) => (video.id === id ? { ...video, ...patch } : video);
+      return {
+        ...current,
+        videos: (current.videos || []).map(updateVideo),
+        allVideos: (current.allVideos || []).map(updateVideo)
+      };
+    });
+  }
+
+  async function toggleKeep(video, kept) {
     setCardErrors((errors) => ({ ...errors, [video.id]: "" }));
     try {
-      const response = await fetch("/api/trash", {
+      const response = await fetch("/api/keep", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ type: "video", id: video.id })
+        body: JSON.stringify({ id: video.id, kept })
       });
-      await readApiJson(response, "Remove failed.");
-      await load(currentDirRef.current, { silent: true, recursive: recursiveViewRef.current });
+      const body = await readApiJson(response, "Keep update failed.");
+      patchVideoState(video.id, { keptAt: body.video?.keptAt || null });
     } catch (error) {
       setCardErrors((errors) => ({ ...errors, [video.id]: error.message }));
-    } finally {
-      setRemovingKey((current) => (current === removing ? "" : current));
+      setPageNotice({ message: error.message, tone: "error" });
     }
+  }
+
+  function postTrashVideo(id, { keepalive = false } = {}) {
+    return fetch("/api/trash", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ type: "video", id }),
+      keepalive
+    });
+  }
+
+  async function commitDelete(video) {
+    pendingDeleteTimersRef.current.delete(video.id);
+    setPendingDeletes((entries) => entries.map((entry) => (
+      entry.video.id === video.id ? { ...entry, committing: true } : entry
+    )));
+    try {
+      await readApiJson(await postTrashVideo(video.id), "Remove failed.");
+      await load(currentDirRef.current, { silent: true, recursive: recursiveViewRef.current });
+    } catch (error) {
+      setPageNotice({ message: `Could not move "${video.fileName}" to Trash: ${error.message}`, tone: "error" });
+    } finally {
+      setPendingDeletes((entries) => entries.filter((entry) => entry.video.id !== video.id));
+    }
+  }
+
+  // Deletes wait out an undo window instead of asking for confirmation, so triage stays one keystroke.
+  function queueDelete(video) {
+    if (pendingDeleteTimersRef.current.has(video.id)) return;
+    if (isTranslationBusy(video)) {
+      setPageNotice({ message: "Translation is queued or running. Wait for it to finish before removing this video.", tone: "error" });
+      return;
+    }
+    const timer = window.setTimeout(() => commitDelete(video), UNDO_DELETE_MS);
+    pendingDeleteTimersRef.current.set(video.id, { video, timer });
+    setPendingDeletes((entries) => [...entries, { video, expiresAt: Date.now() + UNDO_DELETE_MS, committing: false }]);
+  }
+
+  function undoDelete(id) {
+    const pending = pendingDeleteTimersRef.current.get(id);
+    if (!pending) return;
+    window.clearTimeout(pending.timer);
+    pendingDeleteTimersRef.current.delete(id);
+    setPendingDeletes((entries) => entries.filter((entry) => entry.video.id !== id));
   }
 
   async function trashFolder(folder) {
@@ -733,6 +1027,11 @@ export function App() {
     }
   }
 
+  const pendingDeleteIds = useMemo(
+    () => new Set(pendingDeletes.map((entry) => entry.video.id)),
+    [pendingDeletes]
+  );
+
   const filtered = useMemo(() => {
     const searching = query.trim().length > 0;
     const recursiveScope = !isFavoritesView && searching
@@ -748,8 +1047,17 @@ export function App() {
     const videos = isFavoritesView
       ? filterFavoriteVideos(state?.allVideos || [], { sortOrder })
       : recursiveScope?.videos || state?.videos || [];
-    return filterVisibleItems({ folders, videos, query, sortOrder });
-  }, [activeRecursive, currentDir, isFavoritesView, query, sortOrder, state]);
+    const visibleVideos = pendingDeleteIds.size ? videos.filter((video) => !pendingDeleteIds.has(video.id)) : videos;
+    return filterVisibleItems({ folders, videos: visibleVideos, query, sortOrder });
+  }, [activeRecursive, currentDir, isFavoritesView, pendingDeleteIds, query, sortOrder, state]);
+
+  const reviewVideos = useMemo(() => {
+    const needle = query.trim().toLowerCase();
+    return (state?.allVideos || []).filter((video) => (
+      !pendingDeleteIds.has(video.id)
+      && (!needle || video.fileName.toLowerCase().includes(needle))
+    ));
+  }, [pendingDeleteIds, query, state]);
 
   const selectedIdsInView = useMemo(
     () => visibleSelectedIds(selectedVideoIds, filtered.videos),
@@ -845,14 +1153,15 @@ export function App() {
     }
   }
 
-  async function batchTranslateVideos(ids) {
+  async function batchTranslateVideos(ids, { retranslate = false } = {}) {
+    if (batchAction) return;
     const cleanIds = [...new Set(ids)].filter(Boolean);
     if (!cleanIds.length) return;
     const selected = new Set(cleanIds);
     const selectedVideos = filtered.videos.filter((video) => selected.has(video.id));
-    const { eligibleIds } = partitionTranslationSelection(cleanIds, selectedVideos);
+    const { eligibleIds } = partitionTranslationSelection(cleanIds, selectedVideos, { retranslate });
     const locallyTranslatedIds = selectedVideos
-      .filter((video) => video.translationStatus === "translated")
+      .filter((video) => !retranslate && video.translationStatus === "translated")
       .map((video) => video.id);
     const locallyUnsupportedIds = selectedVideos
       .filter((video) => video.translationStatus === "unsupported")
@@ -876,13 +1185,13 @@ export function App() {
       return;
     }
 
-    setBatchAction("translate");
+    setBatchAction(retranslate ? "retranslate" : "translate");
     setPageNotice({ message: "", tone: "info" });
     try {
       const response = await fetch("/api/batch/translate", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ ids: eligibleIds })
+        body: JSON.stringify({ ids: eligibleIds, ...(retranslate ? { retranslate: true } : {}) })
       });
       const responseBody = await readApiJson(response, "Translation submission failed.");
       const body = {
@@ -992,15 +1301,21 @@ export function App() {
     allFolders: state?.allFolders || []
   }), [currentDir, state]);
 
-  const breadcrumbs = isFavoritesView ? [{ label: "Favorites", dir: "favorites" }] : buildBreadcrumbs(currentDir);
+  const breadcrumbs = isReviewView
+    ? [{ label: "Review", dir: "review" }]
+    : isFavoritesView ? [{ label: "Favorites", dir: "favorites" }] : buildBreadcrumbs(currentDir);
+  const librarySummary = summarizeLibrary(state?.allVideos || []);
   const scan = state?.scan;
   const watcher = state?.watcher;
   const activeStatus = statusLabel(state, refreshing, liveStatus);
   const favoriteCount = (state?.allVideos || []).filter((video) => video.favorite).length;
-  const activeCrumbLabel = isFavoritesView ? "Favorites" : currentDir === "." ? "All" : breadcrumbs.at(-1)?.label;
+  const storage = state?.storage;
+  const storageRatio = storage?.total > 0 ? Math.min(1, storage.used / storage.total) : null;
+  const searching = query.trim().length > 0;
+  const showVideoLocation = isFavoritesView || activeRecursive || searching;
 
   return (
-    <main className="appFrame">
+    <main className={blurThumbnails ? "appFrame blurThumbnails" : "appFrame"}>
       <header className="topbar">
         <div className="brandBlock">
           <span className="menuGlyph" aria-hidden="true" />
@@ -1015,10 +1330,19 @@ export function App() {
             aria-label="Search current folder"
             value={query}
             onChange={(event) => setQuery(event.target.value)}
-            placeholder={isFavoritesView ? "Search favorites" : "Search this folder"}
+            placeholder={isReviewView ? "Filter review queue" : isFavoritesView ? "Search favorites" : "Search this folder"}
           />
         </div>
         <div className="topbarActions">
+          {translatorRuntime && (
+            <span
+              className="translatorBadge"
+              title={`Translator ${translatorRuntime.model} at ${translatorRuntime.endpoint}`}
+            >
+              <span className="statusDot" aria-hidden="true" />
+              {translatorRuntime.model}
+            </span>
+          )}
           <span className={`liveBadge ${liveStatus.tone}`}>{activeStatus}</span>
           <button type="button" onClick={refresh} disabled={refreshing}>
             {refreshing ? "Refreshing..." : "Refresh"}
@@ -1030,12 +1354,29 @@ export function App() {
         <aside className="sideRail" aria-label="Library navigation">
           <button
             type="button"
-            className={!isFavoritesView && currentDir === "." ? "railItem active" : "railItem"}
+            className={!isFavoritesView && !isReviewView && currentDir === "." ? "railItem active" : "railItem"}
             aria-label="Home"
             onClick={() => writeHashDir(".")}
           >
             <span className="railIcon homeIcon" aria-hidden="true" />
             <span>Home</span>
+          </button>
+          <button
+            type="button"
+            className={isReviewView ? "railItem active" : "railItem"}
+            aria-label="Review"
+            onClick={writeReviewHash}
+          >
+            <span className="railIcon reviewIcon" aria-hidden="true" />
+            <span>Review</span>
+            {librarySummary.decidingCount > 0 && (
+              <span
+                className={librarySummary.readyCount ? "railCount attention" : "railCount"}
+                title={`${librarySummary.decidingCount} played and undecided · ${librarySummary.readyCount} ready to decide`}
+              >
+                {librarySummary.decidingCount}
+              </span>
+            )}
           </button>
           <button
             type="button"
@@ -1045,14 +1386,11 @@ export function App() {
           >
             <span className="railIcon favoriteIcon" aria-hidden="true" />
             <span>Favorites</span>
-          </button>
-          <button type="button" className="railItem" aria-label="Refresh library" onClick={refresh} disabled={refreshing}>
-            <span className="railIcon syncIcon" aria-hidden="true" />
-            <span>Refresh</span>
+            {favoriteCount > 0 && <span className="railCount">{favoriteCount}</span>}
           </button>
           <div className="railDivider" />
           <div className="railLabel">Folders</div>
-          {!isFavoritesView && breadcrumbs.slice(1).map((crumb) => (
+          {!isFavoritesView && !isReviewView && breadcrumbs.slice(1).map((crumb) => (
             <button
               key={crumb.dir}
               type="button"
@@ -1065,10 +1403,28 @@ export function App() {
           ))}
           <div className="railDivider" />
           <div className="railStats">
-            <span>{scan?.accepted || 0} videos</span>
-            <span>{scan?.excluded || 0} excluded</span>
-            <span>{watcher?.enabled ? "Live watch on" : "Live watch off"}</span>
+            <span>{scan?.accepted || 0} videos in library</span>
+            {scan?.excluded ? <span>{scan.excluded} excluded</span> : null}
+            {scan?.skipped ? (
+              <span title="Hidden files, partial downloads, and non-video files ignored by the scanner">
+                {scan.skipped} other files ignored
+              </span>
+            ) : null}
+            <span className={watcher?.enabled ? "watchState on" : "watchState"}>
+              {watcher?.enabled ? "Auto update on" : "Auto update off"}
+            </span>
           </div>
+          {storage && (
+            <div
+              className={storageRatio >= 0.9 ? "storageMeter critical" : storageRatio >= 0.8 ? "storageMeter warning" : "storageMeter"}
+              title={storage.availableLabel ? `${storage.availableLabel} available` : undefined}
+            >
+              <div className="storageTrack" aria-hidden="true">
+                <span style={{ width: `${Math.round((storageRatio || 0) * 100)}%` }} />
+              </div>
+              <span>{storage.usedLabel} of {storage.totalLabel} used</span>
+            </div>
+          )}
         </aside>
 
         <div className="contentPane">
@@ -1077,7 +1433,7 @@ export function App() {
               <button
                 key={crumb.dir}
                 type="button"
-                onClick={() => isFavoritesView ? writeFavoritesHash() : writeHashDir(crumb.dir)}
+                onClick={() => isReviewView ? writeReviewHash() : isFavoritesView ? writeFavoritesHash() : writeHashDir(crumb.dir)}
               >
                 {crumb.label}
                 {index < breadcrumbs.length - 1 ? " /" : ""}
@@ -1085,8 +1441,7 @@ export function App() {
             ))}
           </nav>
 
-          <div className="chipRow" aria-label="Library status">
-            <span className="chip active">{activeCrumbLabel}</span>
+          {!isReviewView && <div className="toolbar" aria-label="View options">
             <div className="sortControl" role="group" aria-label="Sort order">
               <button
                 type="button"
@@ -1105,42 +1460,44 @@ export function App() {
                 Name
               </button>
             </div>
-            <label className="muteControl">
-              <input
-                type="checkbox"
-                checked={mutePlayback}
-                onChange={(event) => setMutePlayback(event.target.checked)}
-              />
-              <span>Mute</span>
-            </label>
             {!isFavoritesView && (
-              <label className="toggleControl">
+              <label className="toggleControl" title="Show videos from every subfolder">
                 <input
                   type="checkbox"
                   checked={activeRecursive}
                   onChange={(event) => setRecursiveView(event.target.checked)}
                 />
-                <span>Subfolders</span>
+                <span>Include subfolders</span>
               </label>
             )}
-            <span className="chip">{filtered.folders.length} folders</span>
-            <span className="chip">{filtered.videos.length} videos</span>
-            {state?.storage && (
-              <>
-                <span className="chip">{state.storage.usedLabel} used</span>
-                <span className="chip">{state.storage.totalLabel} total</span>
-              </>
-            )}
-            <span className="chip">{favoriteCount} saved</span>
-            <span className={`chip ${watcher?.enabled ? "success" : "warning"}`}>{watcher?.enabled ? "Auto update" : "Manual update"}</span>
-            {scan?.skipped ? <span className="chip">{scan.skipped} skipped</span> : null}
-          </div>
+            <span className="toolbarDivider" aria-hidden="true" />
+            <label className="muteControl" title={`${mutePlayback === null ? "Automatic" : "Manual"}: ${audioOutput.name}. Speakers and unknown outputs start muted; recognized headphones start with sound.`}>
+              <input
+                type="checkbox"
+                checked={mutePlayback ?? audioOutput.defaultMute}
+                onChange={(event) => setMutePlayback(event.target.checked)}
+              />
+              <span>Play muted{mutePlayback === null ? " (Auto)" : ""}</span>
+            </label>
+            {mutePlayback !== null && <button type="button" className="audioAutoButton" onClick={() => setMutePlayback(null)} title="Choose the default from the current audio output">Auto audio</button>}
+            <label className="toggleControl" title="Blur thumbnails until hovered (shortcut: B)">
+              <input
+                type="checkbox"
+                checked={blurThumbnails}
+                onChange={(event) => setBlurThumbnails(event.target.checked)}
+              />
+              <span>Blur thumbnails</span>
+            </label>
+          </div>}
 
-          {selectedCount > 0 && (
+          {selectedCount > 0 && !isReviewView && (
             <div className="bulkActionBar" aria-live="polite">
               <span>{selectedCount} selected</span>
               <button type="button" onClick={() => batchTranslateVideos(selectedIdsInView)} disabled={Boolean(batchAction)}>
                 {batchAction === "translate" ? "Queuing..." : "Translate"}
+              </button>
+              <button type="button" onClick={() => batchTranslateVideos(selectedIdsInView, { retranslate: true })} disabled={Boolean(batchAction)} title="Generate fresh subtitles and replace them after success">
+                {batchAction === "retranslate" ? "Queuing..." : "Re-translate"}
               </button>
               <button type="button" onClick={openMoveDialogForSelection} disabled={Boolean(batchAction) || selectedContainsTranslationBusy}>
                 {batchAction === "move" ? "Moving..." : "Move"}
@@ -1158,15 +1515,39 @@ export function App() {
           )}
 
           {pageError && <div className="pageError">{pageError}</div>}
-          {pageNotice.message && <div className={`pageNotice ${pageNotice.tone}`} role={pageNotice.tone === "error" ? "alert" : "status"}>{pageNotice.message}</div>}
+          {pageNotice.message && <div className={`pageNotice ${pageNotice.tone}`} role={pageNotice.tone === "error" ? "alert" : "status"}>
+            <span>{pageNotice.message}</span>
+            <button
+              type="button"
+              className="noticeDismiss"
+              aria-label="Dismiss notification"
+              onClick={() => setPageNotice({ message: "", tone: "info" })}
+            >
+              ×
+            </button>
+          </div>}
           {loading && <div className="emptyState">Loading library...</div>}
 
-          {!loading && !pageError && (
+          {!loading && !pageError && isReviewView && (
+            <ReviewView
+              videos={reviewVideos}
+              deletions={state?.deletions}
+              launchingId={launchingId}
+              formatDuration={formatDuration}
+              formatRelativeTime={formatRelativeTime}
+              formatFolderLabel={formatFolderLabel}
+              onPlay={play}
+              onKeep={toggleKeep}
+              onDelete={queueDelete}
+            />
+          )}
+
+          {!loading && !pageError && !isReviewView && (
             <>
               {!isFavoritesView && filtered.folders.length ? (
                 <section className="section folderSection">
                   <div className="sectionHeader">
-                    <h2>Folders</h2>
+                    <h2>Folders <span className="sectionCount">{filtered.folders.length}</span></h2>
                   </div>
                   <div className="folderGrid">
                     {filtered.folders.map((folder) => (
@@ -1198,7 +1579,7 @@ export function App() {
                   />
                 </div>
                 {filtered.videos.length ? (
-                  <div className="videoGrid">
+                  <div className={selectedCount > 0 ? "videoGrid selectionMode" : "videoGrid"}>
                     {filtered.videos.map((video) => (
                       <VideoCard
                         key={video.id}
@@ -1215,8 +1596,11 @@ export function App() {
                         onToggleFavorite={toggleFavorite}
                         onMoveVideo={moveVideo}
                         onRenameVideo={renameVideo}
-                        onRemoveVideo={trashVideo}
+                        onRetranslateVideo={(video) => batchTranslateVideos([video.id], { retranslate: true })}
+                        onRemoveVideo={queueDelete}
+                        onToggleKeep={toggleKeep}
                         reducedMotion={reducedMotion}
+                        showLocation={showVideoLocation}
                       />
                     ))}
                   </div>
@@ -1228,6 +1612,23 @@ export function App() {
           )}
         </div>
       </div>
+      {latestUndoableDelete && (
+        <div className="undoToast" role="status">
+          <span className="undoMessage">
+            Moving <strong title={latestUndoableDelete.video.fileName}>{latestUndoableDelete.video.fileName}</strong> to Trash
+            {pendingDeletes.length > 1 ? ` (+${pendingDeletes.length - 1} more)` : ""}
+          </span>
+          <button type="button" onClick={() => undoDelete(latestUndoableDelete.video.id)}>
+            Undo <kbd>U</kbd>
+          </button>
+          <span
+            key={latestUndoableDelete.video.id}
+            className="undoCountdown"
+            style={{ animationDuration: `${Math.max(0, latestUndoableDelete.expiresAt - Date.now())}ms` }}
+            aria-hidden="true"
+          />
+        </div>
+      )}
       <MoveDialog
         request={moveRequest}
         destinations={moveDestinations}

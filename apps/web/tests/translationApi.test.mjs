@@ -101,6 +101,24 @@ test("batch translate rejects an empty normalized ID list", async () => {
   assert.match(response.body.error, /At least one video ID is required/);
 });
 
+test("retranslate submits existing subtitles without removing them and preserves containment", async () => {
+  const { libraryRoot, indexPath, videos } = await createFixture();
+  const submitPaths = mock.fn(async (paths, options) => {
+    assert.equal(options.retranslate, true);
+    assert.equal(options.containmentContracts.length, 1);
+    assert.equal(await fs.readFile(path.join(libraryRoot, "translated.srt"), "utf8"), "existing subtitle");
+    return { queuedPaths: paths, duplicatePaths: [], failures: [] };
+  });
+  const response = jsonResponse();
+  await createBatchTranslateHandler({ libraryRoot, indexPath, submitPaths })(
+    { body: { ids: ["translated", "unsupported"], retranslate: true } }, response
+  );
+  assert.deepEqual(submitPaths.mock.calls[0].arguments[0], [videos[1].absolutePath]);
+  assert.deepEqual(response.body.queued, ["translated"]);
+  assert.deepEqual(response.body.skippedTranslated, []);
+  assert.deepEqual(response.body.skippedUnsupported, ["unsupported"]);
+});
+
 test("batch translate deduplicates IDs while preserving request order", async () => {
   const { libraryRoot, indexPath, videos } = await createFixture();
   const submitted = [];

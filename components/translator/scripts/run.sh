@@ -67,6 +67,7 @@ QUEUE_WORKER_ACTIVE_WITHIN_MS="${QUEUE_WORKER_ACTIVE_WITHIN_MS:-30000}"
 QUEUE_DECISION="direct"
 SHOW_PERFORMANCE=0
 RESUME_FLAG=""
+RETRANSLATE=0
 EXPORT_JA_SRT=0
 KEEP_WORKSPACE_AUDIO=0
 CONTAINMENT_OPTION_SET=0
@@ -179,6 +180,7 @@ Options:
   --export-ja-srt              Also export Japanese ASR transcript as video.ja.srt.
   --keep-workspace-audio       Keep audio.wav in completed workspaces.
   --no-resume                  Pass --no-resume to video-translator.
+  --retranslate                Recompute and replace existing subtitles after success.
   --stop-on-error              Directory mode: stop after the first failed video.
   --no-interactive             Directory mode: never prompt after a failed video.
   --scan-only                  Directory mode: print counts and pending files without validating runtimes.
@@ -1592,7 +1594,7 @@ scan_tree() {
     while IFS= read -r -d '' video; do
         TOTAL_MP4=$((TOTAL_MP4 + 1))
         srt="$(same_stem_srt "${video}")"
-        if [ -f "${srt}" ]; then
+        if [ -f "${srt}" ] && [ "${RETRANSLATE}" -ne 1 ]; then
             SKIPPED_SRT=$((SKIPPED_SRT + 1))
         else
             PENDING_VIDEOS+=("${video}")
@@ -1699,6 +1701,9 @@ build_single_commands() {
 
     if [ -n "${RESUME_FLAG}" ]; then
         PIPELINE_CMD+=("${RESUME_FLAG}")
+    fi
+    if [ "${RETRANSLATE}" -eq 1 ]; then
+        PIPELINE_CMD+=(--retranslate)
     fi
     if [ "${EXPORT_JA_SRT}" -eq 1 ]; then
         PIPELINE_CMD+=(--export-ja-srt)
@@ -2177,6 +2182,9 @@ common_pipeline_args() {
     printf '%s\0' --whisper-cli "${WHISPER_CLI}" --whisper-model "${WHISPER_MODEL}"
     if [ -n "${RESUME_FLAG}" ]; then
         printf '%s\0' "${RESUME_FLAG}"
+    fi
+    if [ "${RETRANSLATE}" -eq 1 ]; then
+        printf '%s\0' --retranslate
     fi
     if [ "${EXPORT_JA_SRT}" -eq 1 ]; then
         printf '%s\0' "--export-ja-srt"
@@ -2932,6 +2940,11 @@ while [ "$#" -gt 0 ]; do
             shift
             ;;
         --no-resume)
+            RESUME_FLAG="--no-resume"
+            shift
+            ;;
+        --retranslate)
+            RETRANSLATE=1
             RESUME_FLAG="--no-resume"
             shift
             ;;

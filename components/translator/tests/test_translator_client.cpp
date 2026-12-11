@@ -256,6 +256,8 @@ void test_throws_on_empty_translation_content() {
     config.endpoint = vt::plan_llamacpp_translator("qwen3.8-27b-local");
     config.request_dir = dir / "requests";
 
+    int calls = 0;
+    config.metrics_callback = [&](const vt::TranslatorMetric&) { ++calls; };
     bool rejected = false;
     try {
         (void)vt::translate_segments_openai_compatible({make_segment()}, config, dir / "out.jsonl");
@@ -265,6 +267,50 @@ void test_throws_on_empty_translation_content() {
     }
 
     expect(rejected, "empty translation content should be rejected");
+    expect(calls == 2, "persistent empty response must stop after two calls");
+    expect(!fs::exists(dir / "out.jsonl"), "failure must not publish empty subtitles");
+}
+
+void test_retries_only_empty_segment_once() {
+    fs::path dir = make_case_dir();
+    fs::path fake_curl = dir / "fake-curl";
+    std::ofstream script(fake_curl);
+    script << "#!/bin/sh\n"
+           << "case \"$(cat \"${8#@}\")\" in\n"
+           << "*請務必*) printf '%s' '{\"choices\":[{\"message\":{\"content\":\"好了，波羅羅\"}}]}' ;;\n"
+           << "*) printf '%s' '{\"choices\":[{\"message\":{\"content\":\" \\n\"}}]}' ;;\n"
+           << "esac\n";
+    script.close();
+    fs::permissions(fake_curl, fs::perms::owner_all);
+    vt::TranslatorConfig config;
+    config.curl_executable = fake_curl;
+    config.request_dir = dir / "requests";
+    std::vector<vt::TranslatorMetric> metrics;
+    config.metrics_callback = [&](const vt::TranslatorMetric& m) { metrics.push_back(m); };
+    const auto result = vt::translate_segments_openai_compatible({make_segment()}, config, dir / "out.jsonl");
+    expect(result[0].target_text == "好了，波羅羅", "empty response should recover on clarification");
+    expect(metrics.size() == 2 && metrics[0].status == "failed" && metrics[1].status == "succeeded",
+           "both calls must retain metrics");
+}
+
+void test_cancellation_prevents_empty_retry() {
+    const auto dir = make_case_dir();
+    const auto fake_curl = dir / "fake-curl";
+    write_fake_curl(fake_curl, "");
+    vt::TranslatorConfig config;
+    config.curl_executable = fake_curl;
+    config.request_dir = dir / "requests";
+    bool cancelled = false;
+    int calls = 0;
+    config.cancellation_requested = [&] { return cancelled; };
+    config.metrics_callback = [&](const vt::TranslatorMetric&) { ++calls; cancelled = true; };
+    bool rejected = false;
+    try {
+        vt::translate_segments_openai_compatible({make_segment()}, config, dir / "out.jsonl");
+    } catch (const std::runtime_error& e) {
+        rejected = std::string(e.what()) == "process cancelled";
+    }
+    expect(rejected && calls == 1, "cancellation after first empty response must prevent retry");
 }
 
 }  // namespace
@@ -279,6 +325,8 @@ int main() {
         test_request_json_replaces_invalid_utf8();
         test_throws_on_curl_failure();
         test_throws_on_empty_translation_content();
+        test_retries_only_empty_segment_once();
+        test_cancellation_prevents_empty_retry();
     } catch (const std::exception& error) {
         std::cerr << error.what() << "\n";
         return 1;

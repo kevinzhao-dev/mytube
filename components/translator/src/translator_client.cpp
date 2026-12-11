@@ -333,60 +333,74 @@ std::vector<JsonlSegment> translate_segments_openai_compatible(
     for (JsonlSegment& segment : translated) {
         const std::filesystem::path request_path =
             config.request_dir / (segment.id + ".request.json");
-        const std::string prompt = make_prompt(segment);
-
-        TranslatorMetric metric;
-        metric.started_at_ms = epoch_ms_now();
-        metric.provider = translator_provider_name(config.endpoint.provider);
-        metric.model = config.endpoint.model;
-        metric.segment_id = segment.id;
-        bool metric_emitted = false;
-        const auto started = std::chrono::steady_clock::now();
-
-        try {
-            atomic_write_text(request_path, make_request_json(prompt, config));
-
-            CommandSpec command =
-                plan_curl_chat_completion(config.curl_executable, config.endpoint, request_path);
-            ProcessResult process = run_process(command, config.cancellation_requested);
-            metric.duration_ms = elapsed_ms_since(started);
-            if (process.exit_code != 0) {
-                metric.status = "failed";
-                metric.token_source = "unavailable";
-                metric.error = "translation request failed with exit " +
-                               std::to_string(process.exit_code) + ": " + process.stderr_text;
-                emit_metric(config, metric);
-                metric_emitted = true;
-                throw std::runtime_error(metric.error);
+        // A deterministic empty completion otherwise poisons every whole-video retry.
+        // Retry only this segment once with a clarification; never accept an empty
+        // subtitle or substitute reasoning text for a translation.
+        for (int request_attempt = 0; request_attempt < 2; ++request_attempt) {
+            if (config.cancellation_requested && config.cancellation_requested()) {
+                throw std::runtime_error("process cancelled");
             }
+            const std::string prompt = make_prompt(segment) +
+                (request_attempt == 0 ? "" :
+                 "\n\n請務必輸出非空白的翻譯；人名或擬聲詞請保留，不要省略。");
 
-            segment.target_text = extract_response_content(process.stdout_text);
-            if (segment.target_text.empty()) {
-                metric.status = "failed";
-                metric.token_source = "unavailable";
-                metric.error = "empty translation content for " + segment.id;
-                emit_metric(config, metric);
-                metric_emitted = true;
-                throw std::runtime_error(metric.error);
-            }
+            TranslatorMetric metric;
+            metric.started_at_ms = epoch_ms_now();
+            metric.provider = translator_provider_name(config.endpoint.provider);
+            metric.model = config.endpoint.model;
+            metric.segment_id = segment.id;
+            bool metric_emitted = false;
+            const auto started = std::chrono::steady_clock::now();
 
-            metric.status = "succeeded";
-            fill_usage_or_estimate(metric, process.stdout_text, prompt, segment.target_text);
-            emit_metric(config, metric);
-            metric_emitted = true;
-        } catch (const std::exception& error) {
-            if (!metric_emitted) {
+            try {
+                atomic_write_text(request_path, make_request_json(prompt, config));
+
+                CommandSpec command =
+                    plan_curl_chat_completion(config.curl_executable, config.endpoint, request_path);
+                ProcessResult process = run_process(command, config.cancellation_requested);
                 metric.duration_ms = elapsed_ms_since(started);
-                metric.status = "failed";
-                metric.token_source = "unavailable";
-                metric.error = error.what();
+                if (process.exit_code != 0) {
+                    metric.status = "failed";
+                    metric.token_source = "unavailable";
+                    metric.error = "translation request failed with exit " +
+                                   std::to_string(process.exit_code) + ": " + process.stderr_text;
+                    emit_metric(config, metric);
+                    metric_emitted = true;
+                    throw std::runtime_error(metric.error);
+                }
+
+                segment.target_text = extract_response_content(process.stdout_text);
+                if (segment.target_text.find_first_not_of(" \t\r\n") == std::string::npos) {
+                    metric.status = "failed";
+                    metric.token_source = "unavailable";
+                    metric.error = "empty translation content for " + segment.id;
+                    emit_metric(config, metric);
+                    metric_emitted = true;
+                    if (request_attempt == 0) {
+                        continue;
+                    }
+                    throw std::runtime_error(metric.error);
+                }
+
+                metric.status = "succeeded";
+                fill_usage_or_estimate(metric, process.stdout_text, prompt, segment.target_text);
                 emit_metric(config, metric);
+                metric_emitted = true;
+            } catch (const std::exception& error) {
+                if (!metric_emitted) {
+                    metric.duration_ms = elapsed_ms_since(started);
+                    metric.status = "failed";
+                    metric.token_source = "unavailable";
+                    metric.error = error.what();
+                    emit_metric(config, metric);
+                }
+                throw;
             }
-            throw;
+            segment.translator_backend =
+                translator_provider_name(config.endpoint.provider) + ":" + config.endpoint.model;
+            segment.attempt += 1;
+            break;
         }
-        segment.translator_backend =
-            translator_provider_name(config.endpoint.provider) + ":" + config.endpoint.model;
-        segment.attempt += 1;
     }
 
     write_segments_jsonl(output_jsonl, translated);

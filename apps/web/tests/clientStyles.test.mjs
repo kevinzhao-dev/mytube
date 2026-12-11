@@ -6,13 +6,26 @@ import path from "node:path";
 const stylesPath = path.resolve("src/client/styles.css");
 const appPath = path.resolve("src/client/App.jsx");
 
-test("remove controls are hidden until card hover or keyboard focus", async () => {
+test("destructive and path actions live behind a card menu that appears on hover or keyboard focus", async () => {
+  const [css, app] = await Promise.all([
+    fs.readFile(stylesPath, "utf8"),
+    fs.readFile(appPath, "utf8")
+  ]);
+
+  assert.match(css, /@media \(hover: hover\)\s*\{[\s\S]*\.cardMenu\s*\{[^}]*opacity:\s*0;/s);
+  assert.match(css, /\.videoCard:hover \.cardMenu,\s*\.videoCard:focus-within \.cardMenu,\s*\.cardMenu\.open\s*\{[^}]*opacity:\s*1;/s);
+  assert.match(css, /\.folderTileFooter\s*\{[^}]*opacity:\s*0;/s);
+  assert.match(css, /\.folderTile:hover \.folderTileFooter,\s*\.folderTile:focus-within \.folderTileFooter,[^{]*\{[^}]*opacity:\s*1;/s);
+  assert.match(css, /\.cardMenuList button\.danger\s*\{[^}]*border-top:/s);
+  assert.match(app, /aria-haspopup="menu"/);
+  assert.match(app, /event\.key === "Escape"/);
+});
+
+test("selection and save controls stay out of the way until needed", async () => {
   const css = await fs.readFile(stylesPath, "utf8");
 
-  assert.match(css, /\.videoActions \.removeButton\s*\{[^}]*opacity:\s*0;/s);
-  assert.match(css, /\.folderTileFooter\s*\{[^}]*opacity:\s*0;/s);
-  assert.match(css, /\.videoCard:hover \.videoActions \.removeButton,\s*\.videoCard:focus-within \.videoActions \.removeButton\s*\{[^}]*opacity:\s*1;/s);
-  assert.match(css, /\.folderTile:hover \.folderTileFooter,\s*\.folderTile:focus-within \.folderTileFooter\s*\{[^}]*opacity:\s*1;/s);
+  assert.match(css, /@media \(hover: hover\)\s*\{\s*\.selectControl,\s*\.favoriteButton:not\(\.active\),\s*\.cardMenu\s*\{[^}]*opacity:\s*0;/s);
+  assert.match(css, /\.videoCard\.selected \.selectControl,\s*\.videoGrid\.selectionMode \.selectControl/s);
 });
 
 test("folder hover actions do not change tile layout", async () => {
@@ -44,6 +57,28 @@ test("translation tags distinguish every visible status", async () => {
   }
 });
 
+test("translated videos use a thumbnail badge instead of a repeated text tag", async () => {
+  const [css, app] = await Promise.all([
+    fs.readFile(stylesPath, "utf8"),
+    fs.readFile(appPath, "utf8")
+  ]);
+
+  assert.match(css, /\.subtitleBadge\s*\{[^}]*position:\s*absolute;/s);
+  assert.match(app, /video\.translationStatus === "translated" && <span className="subtitleBadge">SUB<\/span>/);
+  assert.match(app, /const tag = video\.translationStatus === "translated" \? "" : translationTag\(video\);/);
+});
+
+test("transient notices render as dismissible toasts", async () => {
+  const [css, app] = await Promise.all([
+    fs.readFile(stylesPath, "utf8"),
+    fs.readFile(appPath, "utf8")
+  ]);
+
+  assert.match(css, /\.pageNotice\s*\{[^}]*position:\s*fixed;/s);
+  assert.match(app, /aria-label="Dismiss notification"/);
+  assert.match(app, /pageNotice\.tone === "error" \|\| pageNotice\.tone === "warning"\) return undefined;/);
+});
+
 test("translation-busy cards keep selection available and visibly disable path actions", async () => {
   const [css, app] = await Promise.all([
     fs.readFile(stylesPath, "utf8"),
@@ -60,7 +95,7 @@ test("bulk translation posts eligible IDs, reports API categories, and refreshes
   const app = await fs.readFile(appPath, "utf8");
 
   assert.match(app, /fetch\("\/api\/batch\/translate"/);
-  assert.match(app, /body:\s*JSON\.stringify\(\{ ids: eligibleIds \}\)/);
+  assert.match(app, /body:\s*JSON\.stringify\(\{ ids: eligibleIds[, }]/);
   assert.match(app, /Queued \$\{body\.queued\?\.length \|\| 0\}/);
   assert.match(app, /Skipped \$\{body\.skippedTranslated\?\.length \|\| 0\} translated/);
   assert.match(app, /Skipped \$\{body\.skippedUnsupported\?\.length \|\| 0\} unsupported/);

@@ -25,6 +25,7 @@ struct RunOptions {
     std::filesystem::path workspace_root;
     bool fixture = false;
     bool resume = true;
+    bool retranslate = false;
     bool export_ja_srt = false;
     bool cleanup_completed_audio = true;
     AsrBackend asr_backend = AsrBackend::WhisperCpp;

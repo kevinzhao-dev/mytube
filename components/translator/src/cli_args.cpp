@@ -172,7 +172,8 @@ std::string usage_text() {
            "  --export-ja-srt          Also export Japanese ASR transcript as video.ja.srt\n"
            "  --keep-workspace-audio   Keep audio.wav in completed workspaces\n"
            "  --resume                  Resume from valid checkpoints (default)\n"
-           "  --no-resume               Recompute fixture pipeline outputs\n"
+           "  --no-resume               Recompute pipeline outputs\n"
+           "  --retranslate             Recompute and replace existing subtitles after success\n"
            "  --help                    Show this help\n";
 }
 
@@ -367,6 +368,11 @@ CliParseResult parse_cli_args(const std::vector<std::string>& args) {
             continue;
         }
         if (arg == "--no-resume") {
+            result.options.resume = false;
+            continue;
+        }
+        if (arg == "--retranslate") {
+            result.options.retranslate = true;
             result.options.resume = false;
             continue;
         }

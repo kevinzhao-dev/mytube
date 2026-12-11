@@ -128,6 +128,16 @@ exposed through a LAN address or reverse proxy. Path-changing operations also
 verify canonical directory containment and reject symlink components before
 moving, renaming, creating, or trashing library content.
 
+### Playback audio
+
+The Browser starts in automatic audio mode. On macOS, built-in speakers start
+muted and recognized headphones (including AirPods and wired headphones) start
+with sound. Only the current default output is considered. Unknown outputs and
+unavailable detection default to muted. The Browser refreshes the checkbox when
+the output changes and checks again immediately before launching playback.
+Change **Play muted** to override this for the session, or choose **Auto audio**
+to return to automatic detection. This controls newly launched playback.
+
 ### Translate videos
 
 In the Browser, choose **Translate eligible (N)** beside the Videos heading to
@@ -135,8 +145,15 @@ queue every eligible video in the current view. To translate only part of the
 view, use the clearly labeled **Select** control on each card, then choose
 **Translate** from the bulk action bar. Only MP4 files without a same-stem
 regular `.srt` are submitted. The Browser reports translated and unsupported
-selections as skipped, and it never overwrites an existing subtitle. A failed
+selections as skipped, and normal translation never overwrites an existing subtitle. A failed
 MP4 can be selected and submitted again.
+
+To regenerate subtitles, choose **Re-translate** in a video's **…** menu, or
+select several videos and choose **Re-translate** in the bulk action bar.
+This runs a fresh pipeline, bypassing saved results, and replaces the existing
+subtitle only after successful completion. The old subtitle stays available
+while the job is queued or running, and if the attempt fails. Unsupported and
+already-busy videos are skipped.
 
 Web submissions are bound to the active library at selection time. The Browser
 captures the canonical library and video paths plus their filesystem identities,

@@ -54,3 +54,18 @@ test("partitionTranslationSelection deduplicates IDs and skips missing videos", 
     skippedIds: ["missing"]
   });
 });
+
+test("retranslation includes translated MP4s but skips busy and unsupported videos", () => {
+  assert.deepEqual(partitionTranslationSelection(
+    ["done", "queued", "running", "unsupported", "ready", "failed"],
+    [
+      { id: "done", translationStatus: "translated" },
+      { id: "queued", translationStatus: "queued" },
+      { id: "running", translationStatus: "translating" },
+      { id: "unsupported", translationStatus: "unsupported" },
+      { id: "ready", translationStatus: null },
+      { id: "failed", translationStatus: "failed" }
+    ],
+    { retranslate: true }
+  ), { eligibleIds: ["done", "ready", "failed"], skippedIds: ["queued", "running", "unsupported"] });
+});

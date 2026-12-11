@@ -46,6 +46,14 @@ void test_no_resume_overrides_default_resume() {
     expect(!result.options.resume, "no-resume should disable resume");
 }
 
+void test_retranslation_disables_resume() {
+    const vt::CliParseResult retranslate = vt::parse_cli_args({
+        "queue-submit", "--queue-mode", "whole", "--retranslate", "/clips/sample.mp4",
+    });
+    expect(retranslate.options.retranslate && !retranslate.options.resume,
+           "retranslation must be explicit and disable saved results");
+}
+
 void test_export_ja_srt_is_opt_in() {
     vt::CliParseResult default_result = vt::parse_cli_args({
         "--fixture",
@@ -484,6 +492,7 @@ int main() {
     try {
         test_parses_fixture_workspace_resume_and_input();
         test_no_resume_overrides_default_resume();
+        test_retranslation_disables_resume();
         test_export_ja_srt_is_opt_in();
         test_completed_audio_cleanup_is_on_by_default_with_opt_out();
         test_rejects_missing_input();

@@ -13,10 +13,11 @@ import { assertContainedDirectory, fromRelativePath, isInsideRoot, toRelativePat
 import { isSupportedVideo, scanLibrary, stableVideoId } from "./scanner.mjs";
 import { createScanEventBroker, formatSseEvent } from "./scanEvents.mjs";
 import { launchPlayer } from "./playback.mjs";
+import { detectAudioOutput } from "./audioOutput.mjs";
 import { readTranslationFileState, subtitleCompanionPath } from "./subtitleCompanion.mjs";
 import { createBatchTranslateHandler } from "./translationApi.mjs";
 import { createTranslationManager } from "./translationManager.mjs";
-import { mergeUserStateIntoVideos, moveVideoState, readUserState, recordPlayback, setFavorite } from "./userStateStore.mjs";
+import { mergeUserStateIntoVideos, moveVideoState, readUserState, recordDeletions, recordPlayback, setFavorite, setKept, summarizeDeletions } from "./userStateStore.mjs";
 
 const INDEX_PATH = path.resolve("data/index.json");
 const THUMBNAIL_DIR = path.resolve(".cache/thumbnails");
@@ -152,13 +153,19 @@ export function createStateHandler({
     }
     const visibleVideos = mergeUserStateIntoVideos(view.videos, userState);
     const allVideos = mergeUserStateIntoVideos(index.videos, userState);
+    const deletionSummary = summarizeDeletions(userState.deletions);
     return res.json({
       ...view,
       videos: decorateVideos(visibleVideos),
       allVideos: decorateVideos(allVideos),
       allFolders: index.folders,
       watcher: getWatcherStatus(),
-      storage
+      storage,
+      deletions: {
+        ...deletionSummary,
+        totalLabel: formatBytes(deletionSummary.totalBytes),
+        recentLabel: formatBytes(deletionSummary.recentBytes)
+      }
     });
   };
 }
@@ -203,6 +210,7 @@ export function createPlayHandler({
   indexPath = INDEX_PATH,
   userStatePath = USER_STATE_PATH,
   playerCommand = "pp",
+  getAudioOutput = detectAudioOutput,
   launch = (videoPath, options) => launchPlayer(videoPath, playerCommand, process.platform, undefined, options),
   recordPlaybackState = (id) => recordPlayback(userStatePath, id)
 }) {
@@ -216,7 +224,10 @@ export function createPlayHandler({
     if (!fs.existsSync(video.absolutePath)) {
       return res.status(409).json({ error: "Video file changed or moved. Refresh the library and try again." });
     }
-    const playbackOptions = parsePlaybackOptions(req.body);
+    const audioOutput = req.body?.mute === "auto" ? await getAudioOutput() : null;
+    const playbackOptions = parsePlaybackOptions(audioOutput
+      ? { ...req.body, mute: audioOutput.defaultMute !== false }
+      : req.body);
     try {
       await launch(video.absolutePath, playbackOptions);
     } catch (error) {
@@ -227,7 +238,7 @@ export function createPlayHandler({
     } catch {
       // Playback succeeded; user-state persistence should not make launch look failed.
     }
-    return res.json({ ok: true });
+    return res.json({ ok: true, ...(audioOutput ? { audioOutput } : {}) });
   };
 }
 
@@ -243,6 +254,30 @@ export function createFavoriteHandler({
     const state = await setFavoriteState(video.id, Boolean(req.body?.favorite));
     return res.json({ ok: true, video: { id: video.id, ...state.videos[video.id] } });
   };
+}
+
+export function createKeepHandler({
+  indexPath = INDEX_PATH,
+  userStatePath = USER_STATE_PATH,
+  setKeptState = (id, kept) => setKept(userStatePath, id, kept)
+}) {
+  return async function keepHandler(req, res) {
+    const index = await readIndex(indexPath);
+    const video = findVideo(index, req.body?.id);
+    if (!video) return res.status(404).json({ error: "Video not found. Refresh the library and try again." });
+    const state = await setKeptState(video.id, req.body?.kept !== false);
+    const videoState = state.videos[video.id] || {};
+    return res.json({ ok: true, video: { id: video.id, keptAt: videoState.keptAt || null } });
+  };
+}
+
+async function recordDeletionHistory(recordDeletionState, videos) {
+  if (!recordDeletionState) return;
+  try {
+    await recordDeletionState(videos);
+  } catch {
+    // The files are already in the Trash; stats persistence must not make removal look failed.
+  }
 }
 
 export async function movePathToTrash(targetPath, {
@@ -432,6 +467,8 @@ export function createTrashHandler({
   libraryRoot,
   indexPath = INDEX_PATH,
   thumbnailDir = THUMBNAIL_DIR,
+  userStatePath = null,
+  recordDeletionState = userStatePath ? (videos) => recordDeletions(userStatePath, videos) : null,
   moveToTrash = movePathToTrash,
   runScan = () => scanLibrary({ libraryRoot, indexPath, thumbnailDir }),
   isBusyPath = () => false,
@@ -511,6 +548,7 @@ export function createTrashHandler({
       } catch (error) {
         return res.status(500).json({ error: error.message || "Move to Trash failed." });
       }
+      if (expectedVideo) await recordDeletionHistory(recordDeletionState, [expectedVideo]);
 
       const index = await runScan("trash");
       return res.json({ ok: true, scan: index.scan });
@@ -522,6 +560,8 @@ export function createBatchTrashHandler({
   libraryRoot,
   indexPath = INDEX_PATH,
   thumbnailDir = THUMBNAIL_DIR,
+  userStatePath = null,
+  recordDeletionState = userStatePath ? (videos) => recordDeletions(userStatePath, videos) : null,
   moveToTrash = movePathToTrash,
   runScan = () => scanLibrary({ libraryRoot, indexPath, thumbnailDir }),
   isBusyPath = () => false,
@@ -575,6 +615,7 @@ export function createBatchTrashHandler({
         } catch (error) {
           return res.status(500).json({ error: error.message || "Batch move to Trash failed." });
         }
+        await recordDeletionHistory(recordDeletionState, refreshed.videos);
 
         const nextIndex = await runScan("trash");
         return res.json({ ok: true, moved: refreshed.videos.map((video) => video.id), scan: nextIndex.scan });
@@ -936,6 +977,7 @@ export function createApp({
   translatorCommand,
   translatorRunner,
   translationWorkspaceRoot,
+  getAudioOutput = detectAudioOutput,
   launchNonce = "",
   startWatcher = true,
   createWatcher = createLibraryWatcher,
@@ -1042,6 +1084,10 @@ export function createApp({
   app.get("/api/health", (_req, res) => {
     res.json({ ok: true, launchNonce });
   });
+  app.get("/api/audio-output", async (_req, res) => {
+    res.set("Cache-Control", "no-store");
+    res.json(await getAudioOutput());
+  });
   app.get(
     "/api/state",
     requireTranslationReady(createStateHandler({
@@ -1065,7 +1111,8 @@ export function createApp({
     }
   });
   app.post("/api/favorite", createFavoriteHandler({ indexPath, userStatePath }));
-  app.post("/api/play", createPlayHandler({ libraryRoot, indexPath, userStatePath, playerCommand }));
+  app.post("/api/keep", createKeepHandler({ indexPath, userStatePath }));
+  app.post("/api/play", createPlayHandler({ libraryRoot, indexPath, userStatePath, playerCommand, getAudioOutput }));
   app.post("/api/batch/translate", requireTranslationReady(createBatchTranslateHandler({
     indexPath,
     libraryRoot,
@@ -1073,9 +1120,9 @@ export function createApp({
     withPathReservations
   })));
   const isBusyPath = (inputPath, options) => translationManager.isBusyPath(inputPath, options);
-  app.post("/api/trash", requireTranslationReady(createTrashHandler({ libraryRoot, indexPath, thumbnailDir, runScan, isBusyPath, withPathReservations })));
+  app.post("/api/trash", requireTranslationReady(createTrashHandler({ libraryRoot, indexPath, thumbnailDir, userStatePath, runScan, isBusyPath, withPathReservations })));
   app.post("/api/move", requireTranslationReady(createMoveHandler({ libraryRoot, indexPath, thumbnailDir, userStatePath, runScan, isBusyPath, withPathReservations })));
-  app.post("/api/batch/trash", requireTranslationReady(createBatchTrashHandler({ libraryRoot, indexPath, thumbnailDir, runScan, isBusyPath, withPathReservations })));
+  app.post("/api/batch/trash", requireTranslationReady(createBatchTrashHandler({ libraryRoot, indexPath, thumbnailDir, userStatePath, runScan, isBusyPath, withPathReservations })));
   app.post("/api/batch/move", requireTranslationReady(createBatchMoveHandler({ libraryRoot, indexPath, thumbnailDir, userStatePath, runScan, isBusyPath, withPathReservations })));
   app.post("/api/batch/create-folder", requireTranslationReady(createBatchCreateFolderHandler({ libraryRoot, indexPath, thumbnailDir, userStatePath, runScan, isBusyPath, withPathReservations })));
   app.post("/api/rename", requireTranslationReady(createRenameHandler({ libraryRoot, indexPath, thumbnailDir, userStatePath, runScan, isBusyPath, withPathReservations })));

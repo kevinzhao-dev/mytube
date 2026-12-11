@@ -213,6 +213,7 @@ std::string run_options_json(const vt::RunOptions& options,
            "\"fixture\":" +
            std::string(options.fixture ? "true" : "false") +
            ",\"resume\":" + std::string(options.resume ? "true" : "false") +
+           (options.retranslate ? ",\"retranslate\":true" : "") +
            ",\"export_ja_srt\":" + std::string(options.export_ja_srt ? "true" : "false") +
            ",\"cleanup_completed_audio\":" +
            std::string(options.cleanup_completed_audio ? "true" : "false") +
@@ -394,6 +395,8 @@ vt::RunOptions options_for_queue_job(const vt::CliParseResult& parsed,
     options.workspace_root = job.workspace_root;
     options.fixture = json_bool_value(job.options_json, "fixture", options.fixture);
     options.resume = json_bool_value(job.options_json, "resume", options.resume);
+    options.retranslate = json_bool_value(job.options_json, "retranslate", false);
+    if (options.retranslate) options.resume = false;
     options.export_ja_srt =
         json_bool_value(job.options_json, "export_ja_srt", options.export_ja_srt);
     options.cleanup_completed_audio = json_bool_value(
@@ -1146,7 +1149,8 @@ void mark_export_skipped(const std::filesystem::path& job_db_path,
 void prepare_attempt_publication(
     QueueTaskAttempt& attempt,
     const vt::QueueTask& task,
-    PreparedAttemptPublication& publication) {
+    PreparedAttemptPublication& publication,
+    bool include_subtitles) {
     const vt::QueuePublicationAnchor* subtitle_anchor =
         publication.subtitle_anchor.enabled()
             ? &publication.subtitle_anchor
@@ -1191,7 +1195,7 @@ void prepare_attempt_publication(
         task,
         "translated",
         true));
-    if (subtitle_anchor != nullptr) {
+    if (include_subtitles && subtitle_anchor != nullptr) {
         publication.zh_srt = stage_anchored_replacement(
             attempt.attempt_plan.zh_srt_path,
             attempt.canonical_plan.zh_srt_path,
@@ -1206,7 +1210,7 @@ void prepare_attempt_publication(
             "ja-srt",
             false,
             *subtitle_anchor);
-    } else {
+    } else if (include_subtitles) {
         publication.zh_srt = stage_replacement(
             attempt.attempt_plan.zh_srt_path,
             attempt.canonical_plan.zh_srt_path,
@@ -1259,7 +1263,8 @@ AttemptPublishOutcome publish_queue_task_attempt(vt::QueueDb& queue,
         publication.subtitle_anchor =
             attempt.containment_handle.open_publication_anchor();
     }
-    prepare_attempt_publication(attempt, task, publication);
+    prepare_attempt_publication(
+        attempt, task, publication, !attempt.options.retranslate || finalize_task);
     bool subtitle_exists = false;
     auto commit_publication = [&]() -> std::optional<std::string> {
         vt::validate_queue_containment(
@@ -1339,7 +1344,8 @@ QueueTaskResult execute_queue_task(
     const std::filesystem::path input(job->input_path);
     const std::filesystem::path subtitle =
         input.parent_path() / (input.stem().string() + ".srt");
-    if (task.stage == "whole") {
+    const bool retranslate = json_bool_value(job->options_json, "retranslate", false);
+    if (task.stage == "whole" && !retranslate) {
         const bool subtitle_exists = containment_handle.enabled()
                                          ? containment_handle
                                                    .open_publication_anchor()
@@ -1357,7 +1363,7 @@ QueueTaskResult execute_queue_task(
     AttemptRootCleanup attempt_cleanup(attempt.attempt_root);
     attempt.options.cancellation_requested = cancellation_requested;
     if (task.stage == "whole") {
-        attempt.options.preserve_existing_srt = true;
+        attempt.options.preserve_existing_srt = !retranslate;
     }
 
     QueueTaskOutcome outcome = QueueTaskOutcome::Completed;

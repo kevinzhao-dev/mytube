@@ -14,7 +14,7 @@ export function translationTag(video) {
   return TRANSLATION_LABELS[video?.translationStatus] || "";
 }
 
-export function partitionTranslationSelection(ids, videos) {
+export function partitionTranslationSelection(ids, videos, { retranslate = false } = {}) {
   const videosById = new Map((videos || []).map((video) => [video?.id, video]));
   const eligibleIds = [];
   const skippedIds = [];
@@ -25,7 +25,7 @@ export function partitionTranslationSelection(ids, videos) {
     seen.add(id);
     const video = videosById.get(id);
     const status = video?.translationStatus;
-    if (video && video.translationEligible !== false && (status == null || status === "failed")) {
+    if (video && video.translationEligible !== false && (status == null || status === "failed" || (retranslate && status === "translated"))) {
       eligibleIds.push(id);
     } else {
       skippedIds.push(id);

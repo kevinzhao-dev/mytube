@@ -67,6 +67,11 @@ llama-server \
 
 The CLI also sends `chat_template_kwargs.enable_thinking=false` for llama.cpp requests, which helps prevent thinking-only responses from becoming blank subtitles.
 
+Empty or whitespace-only completions are retried once per segment with an
+explicit nonempty-output clarification. Both calls are recorded in performance
+metrics. A second empty completion fails instead of publishing a blank subtitle;
+reasoning text is never substituted for translation. Cancellation prevents the retry.
+
 ## Run
 
 The easiest path is the wrapper script. It accepts either one video file or a directory. For a single file, it starts llama.cpp server when needed, waits for `/health`, runs the subtitle pipeline, and stops the server it started unless `--keep-server` is passed.

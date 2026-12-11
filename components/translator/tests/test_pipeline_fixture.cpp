@@ -1086,6 +1086,68 @@ void test_strict_whole_job_skips_only_an_existing_regular_subtitle() {
            "the regular-subtitle skip should not start a pipeline attempt");
 }
 
+void test_retranslation_recomputes_completed_results_and_preserves_subtitle_on_failure() {
+    const fs::path dir = make_case_dir();
+    const fs::path input = dir / "retranslate.mp4";
+    const fs::path workspace = dir / "workspace";
+    const fs::path ffmpeg = dir / "ffmpeg";
+    const fs::path whisper = dir / "whisper";
+    const fs::path curl = dir / "curl";
+    const fs::path model = dir / "model.bin";
+    write_file(input, "video");
+    write_file(model, "model");
+    write_success_ffmpeg_script(ffmpeg);
+    write_success_whisper_script(whisper);
+    write_success_curl_script(curl);
+
+    vt::RunOptions options;
+    options.input_path = input;
+    options.workspace_root = workspace;
+    options.ffmpeg_executable = ffmpeg;
+    options.whisper_executable = whisper;
+    options.whisper_model = model;
+    options.curl_executable = curl;
+    const vt::PathPlan plan = vt::run_pipeline(options).plan;
+    const std::string original = read_file(plan.zh_srt_path);
+    expect(original.find(u8"你好") != std::string::npos, "initial translation should finish");
+
+    // The next request must call the translator again, despite complete saved results.
+    write_file(curl,
+        "#!/bin/sh\nprintf '{\"choices\":[{\"message\":{\"content\":\"重新翻譯\"}}]}'\n");
+    const vt::QueueContainmentContract contract = capture_containment_contract(dir, input);
+    auto submit = [&]() {
+        std::vector<std::string> args = {
+            "queue-submit", "--queue-mode", "whole", "--retranslate",
+            "--workspace-root", workspace.string(), "--ffmpeg", ffmpeg.string(),
+            "--whisper-cli", whisper.string(), "--whisper-model", model.string(),
+            "--curl", curl.string(),
+        };
+        append_containment_args(args, contract);
+        args.push_back(fs::canonical(input).string());
+        return run_video_translator(args);
+    };
+    auto work = [&]() {
+        return run_video_translator({
+            "queue-worker", "--workspace-root", workspace.string(),
+            "--worker-id", "retranslate-worker", "--stages", "whole",
+            "--once", "--max-attempts", "1",
+        });
+    };
+    expect(submit().exit_code == 0, "retranslation should enqueue an existing subtitle");
+    expect(read_file(plan.zh_srt_path) == original, "enqueue must preserve the old subtitle");
+    const vt::ProcessResult success = work();
+    expect(success.exit_code == 0, "retranslation should finish: " + success.stderr_text);
+    const std::string replacement = read_file(plan.zh_srt_path);
+    expect(replacement.find(u8"重新翻譯") != std::string::npos,
+           "retranslation must recompute rather than reuse the saved translation");
+
+    write_file(curl, "#!/bin/sh\nexit 7\n");
+    expect(submit().exit_code == 0, "another retranslation should enqueue");
+    const vt::ProcessResult failure = work();
+    expect(failure.exit_code != 0, "translator failure should fail the queued task");
+    expect(read_file(plan.zh_srt_path) == replacement, "failed retranslation must preserve existing subtitles");
+}
+
 void test_strict_whole_job_rejects_non_regular_adjacent_subtitle_entries() {
     const std::vector<std::string> kinds = {
         "directory", "fifo", "dangling-symlink", "outside-file-symlink"};
@@ -2934,6 +2996,7 @@ int main() {
         test_whole_queue_drain_skips_existing_subtitle_and_reports_json();
         test_strict_whole_job_succeeds_and_reports_logical_and_canonical_paths();
         test_strict_whole_job_skips_only_an_existing_regular_subtitle();
+        test_retranslation_recomputes_completed_results_and_preserves_subtitle_on_failure();
         test_strict_whole_job_rejects_non_regular_adjacent_subtitle_entries();
         test_strict_descriptor_pin_rejects_a_swap_after_path_validation_before_open();
         test_strict_descriptor_pin_keeps_input_bytes_and_reopens_publication_safely();

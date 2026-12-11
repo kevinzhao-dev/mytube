@@ -126,7 +126,7 @@ async function waitForProcessExit(pid, timeoutMs = 2000) {
   return !processExists(pid);
 }
 
-test("decorateVideos gives filesystem translation precedence over queue state", () => {
+test("decorateVideos exposes active retranslation even when an old subtitle exists", () => {
   const manager = createTranslationManager(managerOptions({
     initialSnapshot: {
       jobs: [{
@@ -151,7 +151,7 @@ test("decorateVideos gives filesystem translation precedence over queue state", 
   ]);
 
   assert.equal(videos[0].translationStatus, "unsupported");
-  assert.equal(videos[1].translationStatus, "translated");
+  assert.equal(videos[1].translationStatus, "translating");
 });
 
 test("decorateVideos maps active, newest failed, and idle eligible paths", () => {
@@ -194,6 +194,16 @@ test("decorateVideos maps active, newest failed, and idle eligible paths", () =>
     videos.map((video) => video.translationStatus),
     ["queued", "translating", "failed", null, null]
   );
+});
+
+test("failed retranslation reports failure while keeping the existing subtitle usable", () => {
+  const manager = createTranslationManager(managerOptions({ initialSnapshot: { jobs: [{
+    ...queuedJob("/library/done.mp4"), status: "failed",
+    tasks: [queueTask(1, { status: "failed", error: "translator unavailable" })]
+  }] } }));
+  const [video] = manager.decorateVideos([{ absolutePath: "/library/done.mp4", translationEligible: true, hasSubtitle: true }]);
+  assert.equal(video.translationStatus, "translated");
+  assert.match(video.translationError, /failed.*subtitles were kept/);
 });
 
 test("snapshot is a deeply immutable copy of queue status", () => {
@@ -921,6 +931,33 @@ test("submitPaths preflights once, submits sequentially, categorizes active dupl
     spawnCalls[0].options.env.VIDEO_TRANSLATOR_WORKSPACE_ROOT,
     translationWorkspaceRoot
   );
+});
+
+test("retranslation forwards its flag and skips busy paths even with containment contracts", async () => {
+  const libraryRoot = await fs.mkdtemp(path.join(os.tmpdir(), "mytube-retranslate-manager-"));
+  const inputPath = path.join(libraryRoot, "done.mp4");
+  const busyPath = path.join(libraryRoot, "busy.mp4");
+  await fs.writeFile(inputPath, "video");
+  await fs.writeFile(busyPath, "video");
+  const contracts = await Promise.all([inputPath, busyPath].map((inputPath) => captureLibraryContainment({ libraryRoot, inputPath })));
+  const calls = [];
+  const manager = createTranslationManager(managerOptions({
+    initialSnapshot: { jobs: [queuedJob(busyPath)] },
+    execFileFn: async (command, args) => {
+      calls.push({ command, args });
+      if (args[0] === "preflight") return { stdout: '{"ok":true,"errors":[]}' };
+      if (command === translatorCommand) return { stdout: '{"jobs":[],"nextCursor":null}' };
+      return { stdout: "queued" };
+    }
+  }));
+  const result = await manager.submitPaths([busyPath, inputPath], { retranslate: true, containmentContracts: contracts });
+  assert.deepEqual(result, { queuedPaths: [inputPath], duplicatePaths: [busyPath], failures: [] });
+  const submissions = calls.filter(({ args }) => args[0] === "--queue-submit");
+  assert.equal(submissions.length, 1);
+  assert.ok(submissions[0].args.includes("--retranslate"));
+  assert.ok(submissions[0].args.includes("--containment-policy"));
+  assert.equal(submissions[0].args.at(-1), await fs.realpath(inputPath));
+  await manager.close();
 });
 
 test("submitPaths revalidates and forwards a canonical-v1 contract without losing the logical UI path", async () => {

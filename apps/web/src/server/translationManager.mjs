@@ -1338,7 +1338,7 @@ export function createTranslationManager(options) {
     for (const inputPath of paths) {
       if (
         seenPaths.has(inputPath)
-        || (!containmentRequired && activePaths.has(inputPath))
+        || ((!containmentRequired || submissionOptions.retranslate === true) && activePaths.has(inputPath))
       ) {
         duplicatePaths.push(inputPath);
       } else {
@@ -1372,6 +1372,7 @@ export function createTranslationManager(options) {
             "--translator-endpoint-policy",
             "managed"
           ];
+          if (submissionOptions.retranslate === true) submitArgs.push("--retranslate");
           if (containment !== undefined) {
             await revalidateLibraryContainment(containment);
             submitArgs.push(
@@ -1439,12 +1440,20 @@ export function createTranslationManager(options) {
       let translationStatus = null;
       if (!video.translationEligible) {
         translationStatus = "unsupported";
+      } else if (ACTIVE_STATES.has(cachedPathStates[video.absolutePath])) {
+        translationStatus = cachedPathStates[video.absolutePath];
       } else if (video.hasSubtitle) {
         translationStatus = "translated";
       } else {
         translationStatus = cachedPathStates[video.absolutePath] ?? null;
       }
-      return { ...video, translationStatus };
+      return {
+        ...video,
+        translationStatus,
+        ...(video.hasSubtitle && cachedPathStates[video.absolutePath] === "failed"
+          ? { translationError: "Latest translation failed. Existing subtitles were kept." }
+          : {})
+      };
     });
   }
 

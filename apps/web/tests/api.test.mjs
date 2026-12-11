@@ -4,7 +4,7 @@ import fs from "node:fs/promises";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
-import { createApp, createBatchCreateFolderHandler, createBatchMoveHandler, createBatchTrashHandler, createEventsHandler, createFavoriteHandler, createMoveHandler, createPlayHandler, createRenameHandler, createStateHandler, createTrashHandler, movePathToTrash } from "../src/server/app.mjs";
+import { createApp, createBatchCreateFolderHandler, createBatchMoveHandler, createBatchTrashHandler, createEventsHandler, createFavoriteHandler, createKeepHandler, createMoveHandler, createPlayHandler, createRenameHandler, createStateHandler, createTrashHandler, movePathToTrash } from "../src/server/app.mjs";
 import { createScanEventBroker } from "../src/server/scanEvents.mjs";
 import { stableVideoId } from "../src/server/scanner.mjs";
 import { createBatchTranslateHandler } from "../src/server/translationApi.mjs";
@@ -996,7 +996,8 @@ test("move handler moves a video and matching subtitle into another folder", asy
   assert.deepEqual(nextUserState.videos[nextId], {
     favorite: true,
     playCount: 3,
-    lastPlayedAt: "2026-06-24T00:00:00.000Z"
+    lastPlayedAt: "2026-06-24T00:00:00.000Z",
+    keptAt: null
   });
   assert.equal(nextUserState.videos["video-1"], undefined);
   await assert.rejects(() => fs.access(videoPath), /ENOENT/);
@@ -1270,7 +1271,8 @@ test("rename handler renames a video and matching subtitle", async () => {
   assert.deepEqual(nextUserState.videos[nextId], {
     favorite: true,
     playCount: 1,
-    lastPlayedAt: "2026-06-24T01:00:00.000Z"
+    lastPlayedAt: "2026-06-24T01:00:00.000Z",
+    keptAt: null
   });
   assert.equal(nextUserState.videos["video-1"], undefined);
   await assert.rejects(() => fs.access(videoPath), /ENOENT/);
@@ -1713,4 +1715,85 @@ test("play handler forwards mute and latest launch options", async () => {
     absolutePath: videoPath,
     options: { mute: false, latest: true, recursive: true }
   }]);
+});
+
+test("automatic playback rechecks the current output and manual choices bypass detection", async () => {
+  const tempRoot = await fs.mkdtemp(path.join(os.tmpdir(), "video-browser-auto-audio-"));
+  const videoPath = path.join(tempRoot, "clip.mp4");
+  const indexPath = path.join(tempRoot, "index.json");
+  await fs.writeFile(videoPath, "video");
+  await fs.writeFile(indexPath, JSON.stringify({ videos: [{ id: "clip", absolutePath: videoPath }] }));
+  const outputs = [
+    { name: "AirPods", kind: "headphones", defaultMute: false },
+    { name: "MacBook Speakers", kind: "speakers", defaultMute: true }
+  ];
+  const launches = [];
+  let detections = 0;
+  const handler = createPlayHandler({
+    libraryRoot: tempRoot, indexPath,
+    getAudioOutput: async () => outputs[detections++],
+    launch: async (_path, options) => launches.push(options.mute),
+    recordPlaybackState: async () => {}
+  });
+  for (const mute of ["auto", "auto", false, true]) {
+    const response = jsonResponse();
+    await handler({ body: { id: "clip", mute } }, response);
+    assert.equal(response.statusCode, 200);
+  }
+  assert.deepEqual(launches, [false, true, false, true]);
+  assert.equal(detections, 2);
+});
+
+test("keep handler records and clears the keep decision", async () => {
+  const tempRoot = await fs.mkdtemp(path.join(os.tmpdir(), "video-browser-api-"));
+  const indexPath = path.join(tempRoot, "index.json");
+  const userStatePath = path.join(tempRoot, "user-state.json");
+  await fs.writeFile(indexPath, JSON.stringify({
+    libraryRoot: tempRoot,
+    videos: [{ id: "video-1", absolutePath: path.join(tempRoot, "clip.mp4"), relativePath: "clip.mp4", parentDir: ".", fileName: "clip.mp4" }],
+    folders: []
+  }));
+  const handler = createKeepHandler({ indexPath, userStatePath });
+
+  const kept = jsonResponse();
+  await handler({ body: { id: "video-1", kept: true } }, kept);
+  assert.equal(kept.statusCode, 200);
+  assert.equal(typeof kept.body.video.keptAt, "string");
+
+  const cleared = jsonResponse();
+  await handler({ body: { id: "video-1", kept: false } }, cleared);
+  assert.equal(cleared.body.video.keptAt, null);
+  assert.equal((await readUserState(userStatePath)).videos["video-1"], undefined);
+});
+
+test("trash handlers record deletion history only when a user state path is configured", async () => {
+  const tempRoot = await fs.mkdtemp(path.join(os.tmpdir(), "video-browser-api-"));
+  const indexPath = path.join(tempRoot, "index.json");
+  const userStatePath = path.join(tempRoot, "user-state.json");
+  const videoPath = path.join(tempRoot, "clip.mp4");
+  await fs.writeFile(videoPath, "");
+  await fs.writeFile(userStatePath, JSON.stringify({ videos: { "video-1": { playCount: 2 } } }));
+  await fs.writeFile(indexPath, JSON.stringify({
+    libraryRoot: tempRoot,
+    scan: { status: "ready", accepted: 1, excluded: 0, skipped: 0, errors: [] },
+    videos: [{ id: "video-1", absolutePath: videoPath, relativePath: "clip.mp4", parentDir: ".", fileName: "clip.mp4", size: 4096 }],
+    folders: []
+  }));
+  const handler = createTrashHandler({
+    libraryRoot: tempRoot,
+    indexPath,
+    userStatePath,
+    moveToTrash: async () => {},
+    runScan: async () => ({ scan: { status: "ready", accepted: 0, excluded: 0, skipped: 0, errors: [] } })
+  });
+  const res = jsonResponse();
+
+  await handler({ body: { type: "video", id: "video-1" } }, res);
+
+  assert.equal(res.statusCode, 200);
+  const state = await readUserState(userStatePath);
+  assert.equal(state.videos["video-1"], undefined);
+  assert.equal(state.deletions.length, 1);
+  assert.equal(state.deletions[0].size, 4096);
+  assert.equal(state.deletions[0].playCount, 2);
 });

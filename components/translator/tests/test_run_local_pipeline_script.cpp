@@ -2418,6 +2418,7 @@ void test_dry_run_can_submit_to_queue() {
     vt::ProcessResult result = run_script({
         "--dry-run",
         "--queue-submit",
+        "--retranslate",
         "--queue-mode", "stage",
         "--video", video.string(),
         "--workspace-root", workspace.string(),
@@ -2435,6 +2436,9 @@ void test_dry_run_can_submit_to_queue() {
            "queue dry-run should print video-translator command");
     expect(result.stdout_text.find("queue-submit") != std::string::npos,
            "queue dry-run should use queue-submit subcommand");
+    expect(result.stdout_text.find("--retranslate") != std::string::npos &&
+               result.stdout_text.find("--no-resume") != std::string::npos,
+           "the runner must forward fresh retranslation to the queue");
     expect(result.stdout_text.find("--queue-mode stage") != std::string::npos,
            "queue dry-run should pass queue mode");
     expect(result.stdout_text.find("--translator-model qwen3.8-27b-local") !=

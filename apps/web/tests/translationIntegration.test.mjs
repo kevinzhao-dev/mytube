@@ -208,7 +208,13 @@ function createFakeTranslatorFixture() {
     job.tasks[0].workerId = "fake-web-worker";
   }
 
-  return { execFileFn, spawnFn, markRunning, drainChildren };
+  function markSucceeded(inputPath) {
+    const job = snapshot.jobs.find((candidate) => candidate.inputPath === inputPath);
+    job.status = "succeeded";
+    job.tasks[0].status = "succeeded";
+  }
+
+  return { execFileFn, spawnFn, markRunning, markSucceeded, drainChildren };
 }
 
 async function createIndexedVideo(libraryRoot, fileName) {
@@ -337,6 +343,8 @@ test("Web translation runs one eligible selection through HTTP, SSE, and gracefu
   assert.equal(state.videos.find((video) => video.id === ready.id).translationStatus, "translating");
 
   await fs.writeFile(path.join(libraryRoot, "ready.srt"), "generated subtitle");
+  fakeTranslator.markSucceeded(ready.absolutePath);
+  await sse.waitFor("translation:update", (payload) => payload.inputPath === ready.absolutePath && payload.status === null);
   const scanResponse = await fetch(`${baseUrl}/api/scan`, { method: "POST" });
   assert.equal(scanResponse.status, 200);
   await sse.waitFor("scan:complete", (payload) => payload.reason === "manual");
@@ -344,6 +352,17 @@ test("Web translation runs one eligible selection through HTTP, SSE, and gracefu
   state = await stateResponse.json();
   assert.equal(state.videos.find((video) => video.id === ready.id).translationStatus, "translated");
   assert.equal(await fs.readFile(path.join(libraryRoot, "ready.srt"), "utf8"), "generated subtitle");
+  assert.equal(await fs.readFile(path.join(libraryRoot, "translated.srt"), "utf8"), "existing subtitle");
+
+  const retranslateResponse = await fetch(`${baseUrl}/api/batch/translate`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ ids: [translated.id], retranslate: true })
+  });
+  assert.equal(retranslateResponse.status, 200);
+  assert.deepEqual((await retranslateResponse.json()).queued, [translated.id]);
+  state = await (await fetch(`${baseUrl}/api/state`)).json();
+  assert.equal(state.videos.find((video) => video.id === translated.id).translationStatus, "queued");
   assert.equal(await fs.readFile(path.join(libraryRoot, "translated.srt"), "utf8"), "existing subtitle");
 
   assert.equal(fakeTranslator.drainChildren.length, 1);

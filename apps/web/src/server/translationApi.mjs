@@ -47,6 +47,7 @@ export function createBatchTranslateHandler({
   withPathReservations = (_reservations, operation) => operation()
 }) {
   return async function batchTranslateHandler(req, res) {
+    const retranslate = req.body?.retranslate === true;
     const ids = normalizeVideoIds(req.body?.ids);
     if (!ids.length) {
       return res.status(400).json({ error: "At least one video ID is required." });
@@ -126,7 +127,7 @@ export function createBatchTranslateHandler({
         const fileState = await readTranslationFileStateFn(video.absolutePath);
         if (!fileState.translationEligible) {
           skippedUnsupported.push(id);
-        } else if (fileState.hasSubtitle) {
+        } else if (fileState.hasSubtitle && !retranslate) {
           skippedTranslated.push(id);
         } else {
           try {
@@ -149,7 +150,7 @@ export function createBatchTranslateHandler({
         try {
           submission = await submitPaths(
             eligibleVideos.map((video) => video.absolutePath),
-            { containmentContracts }
+            { containmentContracts, ...(retranslate ? { retranslate: true } : {}) }
           );
         } catch (error) {
           if (error instanceof TranslationContainmentError || error?.category) {
